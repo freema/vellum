@@ -1,9 +1,9 @@
 name: CI
 
+# Run by hand only (Actions tab or `gh workflow run ci.yml`). Tests and lint
+# run locally before a push: `go test ./...` and `task lint`.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
