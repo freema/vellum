@@ -6,6 +6,49 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.14.1] — 2026-12-22
+
+### Security
+- **The consent screen says who is asking and where access goes.** It
+  used to read "Authorize Claude" for every client and never showed the
+  redirect address. Anyone can register a client, so a link to your own
+  vault could ask for your secret and hand the resulting access to
+  another site. The screen now shows the name the client registered
+  with, marked as unverified, and the site or local app that receives
+  access, with a warning when that is not this device.
+- **Clients that register themselves may only use `https://` redirect
+  URIs, or `http://` on localhost.** Registration without a redirect
+  URI is refused, and the same check runs at `/authorize` for clients
+  kept in the state file by an older version. An app with its own URI
+  scheme needs that exact URI in `VELLUM_REDIRECT_URIS`, for example
+  `cursor://anysphere.cursor-mcp/oauth/callback`.
+- **With auth off, `/api` and `/mcp` answer only on a known host name.**
+  A web page could point its own domain at 127.0.0.1 or a LAN address
+  (DNS rebinding) and then read, change and delete notes in an open
+  vault from the visitor's browser. Requests are now served only when
+  the `Host` header is `localhost`, an IP address, or the host of
+  `VELLUM_ISSUER_URL` or of a `VELLUM_ALLOWED_ORIGINS` entry. **If you
+  reach an open vault by another name** (`http://nas.local:8080`), set
+  `VELLUM_ISSUER_URL` to that address. With auth on nothing changes.
+- The `docker run` example in the README publishes the port on
+  `127.0.0.1` only. A bare `-p 8080:8080` puts a vault without auth on
+  every network interface of the machine.
+- The rate limit on shared links counts the address the trusted proxy
+  appended to `X-Forwarded-For`, not the first entry, which the client
+  writes itself and could change on every request (`TRUST_PROXY` only).
+
+### Fixed
+- **MCP requests over 1 MiB work.** With activity recording on, the
+  request was cut at 1 MiB and failed as "Bad Request", so an agent
+  could not write a note larger than that although the limit is 10 MB.
+- The consent screen lists every tool the connection gets: `read_notes`
+  was missing, as were the curator tools (`VELLUM_CURATOR=on`) and the
+  share tools (`VELLUM_SHARING=on`).
+- `move_note` no longer claims that backlinks follow a move. It never
+  rewrote links: a `[[name]]` link still resolves after a move that
+  keeps the file name, a rename breaks it. The server instructions, the
+  tool description and `docs/mcp.md` now say so.
+
 ## [1.14.0] — 2026-11-21
 
 ### Added
@@ -764,7 +807,8 @@ First stable release.
 - Walking skeleton: `/healthz`, distroless Docker image + compose, GitHub
   Actions CI and multi-arch release to GHCR, Taskfile.
 
-[Unreleased]: https://github.com/freema/vellum/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/freema/vellum/compare/v1.14.1...HEAD
+[1.14.1]: https://github.com/freema/vellum/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/freema/vellum/compare/v1.13.2...v1.14.0
 [1.13.2]: https://github.com/freema/vellum/compare/v1.13.1...v1.13.2
 [1.13.1]: https://github.com/freema/vellum/compare/v1.13.0...v1.13.1
