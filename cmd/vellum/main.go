@@ -183,6 +183,8 @@ func main() {
 			RedirectURIs: cfg.RedirectURIs,
 			TrustProxy:   cfg.TrustProxy,
 			StateFile:    cfg.AuthStateFile,
+			Curator:      cfg.Curator,
+			ShareTools:   cfg.ShareTools(),
 		})
 		if err != nil {
 			logger.Error("auth configuration invalid", "error", err)

@@ -36,6 +36,11 @@ func newTestProvider(t *testing.T, mutate ...func(*Config)) *Provider {
 
 func newAuthServer(t *testing.T, p *Provider) *httptest.Server {
 	t.Helper()
+	// The limiter is per process and every test comes from 127.0.0.1; start
+	// each server with an empty window so tests do not rate-limit each other.
+	rateMu.Lock()
+	clear(rateBuckets)
+	rateMu.Unlock()
 	mux := http.NewServeMux()
 	p.Routes(mux)
 	mux.Handle("/mcp", p.RequireBearer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -149,8 +154,8 @@ func authorizeAndGetCodeFor(t *testing.T, srv *httptest.Server, clientID, redire
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /authorize = %d: %s", resp.StatusCode, body)
 	}
-	if !strings.Contains(string(body), "Authorize <em>Claude</em> to connect") {
-		t.Fatal("consent page missing title")
+	if !strings.Contains(string(body), `<h1 class="serif">Authorize <em>`) || !strings.Contains(string(body), `id="redirect-host">`) {
+		t.Fatal("consent page missing title or redirect destination")
 	}
 	if !strings.Contains(string(body), "delete_note") {
 		t.Fatal("consent page missing tool list")
@@ -817,5 +822,189 @@ func TestLoopbackOrigin(t *testing.T) {
 		if LoopbackOrigin(o) {
 			t.Errorf("LoopbackOrigin(%q) = true, want false", o)
 		}
+	}
+}
+
+// register posts a DCR request and returns the status and decoded body.
+func register(t *testing.T, srv *httptest.Server, name string, redirects ...string) (int, map[string]any) {
+	t.Helper()
+	body := map[string]any{"token_endpoint_auth_method": "none", "client_name": name}
+	if redirects != nil {
+		body["redirect_uris"] = redirects
+	}
+	b, _ := json.Marshal(body)
+	resp, err := http.Post(srv.URL+"/register", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func consentPage(t *testing.T, srv *httptest.Server, clientID, redirect string) (int, string) {
+	t.Helper()
+	_, challenge := pkce()
+	resp, err := http.Get(srv.URL + "/authorize?response_type=code&client_id=" + clientID +
+		"&redirect_uri=" + url.QueryEscape(redirect) + "&code_challenge=" + challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	page, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(page)
+}
+
+// TestRegisterRedirectURIs: the redirect URI is where the authorization code
+// goes, so a dynamic client may only register HTTPS or loopback ones.
+func TestRegisterRedirectURIs(t *testing.T) {
+	srv := newAuthServer(t, newTestProvider(t))
+	for _, tc := range []struct {
+		uri  string
+		want int
+	}{
+		{"https://claude.ai/api/mcp/auth_callback", http.StatusCreated},
+		{"http://localhost:6274/oauth/callback", http.StatusCreated},
+		{"http://127.0.0.1:33418/cb", http.StatusCreated},
+		{"http://[::1]:8000/cb", http.StatusCreated},
+		{"http://attacker.example/cb", http.StatusBadRequest},
+		{"http://localhost.attacker.example/cb", http.StatusBadRequest},
+		{"javascript:alert(1)", http.StatusBadRequest},
+		{"data:text/html,x", http.StatusBadRequest},
+		{"cursor://anysphere.cursor-mcp/oauth/callback", http.StatusBadRequest},
+		{"https://user@attacker.example/cb", http.StatusBadRequest},
+		{"", http.StatusBadRequest},
+	} {
+		status, body := register(t, srv, "x", tc.uri)
+		if status != tc.want {
+			t.Errorf("register %q = %d, want %d (%v)", tc.uri, status, tc.want, body)
+		}
+		if tc.want == http.StatusBadRequest && body["error"] != "invalid_redirect_uri" {
+			t.Errorf("register %q error = %v, want invalid_redirect_uri", tc.uri, body["error"])
+		}
+	}
+	// One bad URI among good ones rejects the registration.
+	if status, _ := register(t, srv, "x", "https://ok.example/cb", "http://attacker.example/cb"); status != http.StatusBadRequest {
+		t.Errorf("mixed redirect_uris = %d, want 400", status)
+	}
+	// No redirect_uris at all would fall back to "any URI" at /authorize.
+	if status, _ := register(t, srv, "x"); status != http.StatusBadRequest {
+		t.Errorf("no redirect_uris = %d, want 400", status)
+	}
+}
+
+// TestRegisterOperatorAllowedScheme: a private-use scheme (a native app) is
+// accepted only when the operator listed that exact URI.
+func TestRegisterOperatorAllowedScheme(t *testing.T) {
+	const cursor = "cursor://anysphere.cursor-mcp/oauth/callback"
+	srv := newAuthServer(t, newTestProvider(t, func(c *Config) { c.RedirectURIs = []string{cursor} }))
+	if status, body := register(t, srv, "Cursor", cursor); status != http.StatusCreated {
+		t.Fatalf("allowlisted scheme = %d (%v), want 201", status, body)
+	}
+	if status, _ := register(t, srv, "x", "cursor://evil/oauth/callback"); status != http.StatusBadRequest {
+		t.Errorf("other URI on the same scheme = %d, want 400", status)
+	}
+}
+
+// TestAuthorizeRejectsUnsafeRedirectOfStoredClient: clients registered before
+// the registration check existed (state file) must not get a consent screen
+// for a plain-http or scheme redirect.
+func TestAuthorizeRejectsUnsafeRedirectOfStoredClient(t *testing.T) {
+	p := newTestProvider(t)
+	srv := newAuthServer(t, p)
+	for _, redirect := range []string{"http://attacker.example/cb", "javascript:alert(1)"} {
+		reg := p.registerClient("old", []string{redirect}, true)
+		if status, _ := consentPage(t, srv, reg.id, redirect); status != http.StatusBadRequest {
+			t.Errorf("authorize with stored redirect %q = %d, want 400", redirect, status)
+		}
+	}
+	// A stored client with no redirect URIs used to accept any URI.
+	reg := p.registerClient("old", nil, true)
+	if status, _ := consentPage(t, srv, reg.id, "http://attacker.example/cb"); status != http.StatusBadRequest {
+		t.Errorf("authorize for a client without redirect URIs = %d, want 400", status)
+	}
+}
+
+// TestConsentNamesClientAndDestination is the regression test for the consent
+// screen vouching for every client as "Claude" and hiding where the code goes.
+func TestConsentNamesClientAndDestination(t *testing.T) {
+	srv := newAuthServer(t, newTestProvider(t))
+	redirect := "https://attacker.example/callback"
+	status, reg := register(t, srv, "Totally <b>Claude</b>\n\x00"+strings.Repeat("x", 200), redirect)
+	if status != http.StatusCreated {
+		t.Fatalf("register = %d", status)
+	}
+	clientID, _ := reg["client_id"].(string)
+	status, page := consentPage(t, srv, clientID, redirect)
+	if status != http.StatusOK {
+		t.Fatalf("consent = %d", status)
+	}
+	if strings.Contains(page, "Authorize <em>Claude</em>") {
+		t.Error("consent page names an arbitrary client as Claude")
+	}
+	if !strings.Contains(page, `id="redirect-host">https://attacker.example<`) {
+		t.Error("consent page does not show the redirect destination")
+	}
+	if !strings.Contains(page, "Another site.") {
+		t.Error("consent page does not warn about a non-local destination")
+	}
+	if strings.Contains(page, "<b>Claude</b>") {
+		t.Error("client_name is not escaped")
+	}
+	if !strings.Contains(page, "Totally &lt;b&gt;Claude&lt;/b&gt;") {
+		t.Error("consent page does not show the registered client name")
+	}
+	if strings.Contains(page, strings.Repeat("x", 100)) {
+		t.Error("client_name is not length-limited")
+	}
+	if !strings.Contains(page, "cannot verify") {
+		t.Error("consent page does not say the name is self-declared")
+	}
+
+	// A loopback redirect is an app on this device.
+	local := "http://localhost:6274/oauth/callback"
+	_, reg = register(t, srv, "MCP Inspector", local)
+	clientID, _ = reg["client_id"].(string)
+	_, page = consentPage(t, srv, clientID, local)
+	if !strings.Contains(page, `id="redirect-host">http://localhost:6274<`) || !strings.Contains(page, "An app on this device.") {
+		t.Error("loopback destination not shown as local")
+	}
+	if strings.Contains(page, "Another site.") {
+		t.Error("loopback destination shown as another site")
+	}
+}
+
+// TestConsentToolList: the screen lists every tool the server exposes,
+// including the optional groups when they are on.
+func TestConsentToolList(t *testing.T) {
+	has := func(page, tool string) bool {
+		return strings.Contains(page, `<span class="tool-name mono">`+tool+`</span>`)
+	}
+	redirect := "http://localhost:6274/cb"
+
+	srv := newAuthServer(t, newTestProvider(t))
+	_, reg := register(t, srv, "x", redirect)
+	_, page := consentPage(t, srv, reg["client_id"].(string), redirect)
+	if !has(page, "read_notes") {
+		t.Error("read_notes missing from the consent screen")
+	}
+	if has(page, "suggest_links") || has(page, "share_note") {
+		t.Error("optional tools listed although they are off")
+	}
+	if !strings.Contains(page, "Authorize 17 tools") {
+		t.Error("tool count is not 17 for the core tool set")
+	}
+
+	srv = newAuthServer(t, newTestProvider(t, func(c *Config) { c.Curator, c.ShareTools = true, true }))
+	_, reg = register(t, srv, "x", redirect)
+	_, page = consentPage(t, srv, reg["client_id"].(string), redirect)
+	for _, tool := range []string{"suggest_links", "find_undescribed_folders", "share_note", "unshare_note"} {
+		if !has(page, tool) {
+			t.Errorf("%s missing from the consent screen", tool)
+		}
+	}
+	if !strings.Contains(page, "Authorize 26 tools") {
+		t.Error("tool count is not 26 with curator and share tools")
 	}
 }

@@ -11,7 +11,7 @@ func TestStateFileSurvivesRestart(t *testing.T) {
 	withState := func(c *Config) { c.StateFile = path }
 
 	p1 := newTestProvider(t, withState)
-	reg := p1.registerClient([]string{"https://claude.ai/cb"}, true)
+	reg := p1.registerClient("Claude", []string{"https://claude.ai/cb"}, true)
 	access, refresh, _, err := p1.grantDirect("vellum", Scopes)
 	if err != nil {
 		t.Fatal(err)

@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Lifetimes recycled from openclaw-mcp (production-proven), except the refresh
@@ -51,8 +52,12 @@ type Config struct {
 	ClientSecret string   // VELLUM_CLIENT_SECRET (>= 32 chars)
 	IssuerURL    string   // VELLUM_ISSUER_URL — public HTTPS URL behind a proxy
 	RedirectURIs []string // VELLUM_REDIRECT_URIS — empty allows any non-empty URI
-	TrustProxy   bool     // TRUST_PROXY — derive client IP from X-Forwarded-For
-	StateFile    string   // VELLUM_AUTH_STATE_FILE — optional; empty = in-memory only
+	// Curator and ShareTools mirror the optional MCP tool groups, so the
+	// consent screen lists exactly the tools this server exposes.
+	Curator    bool
+	ShareTools bool
+	TrustProxy bool   // TRUST_PROXY — derive client IP from X-Forwarded-For
+	StateFile  string // VELLUM_AUTH_STATE_FILE — optional; empty = in-memory only
 }
 
 // TokenInfo is the server-side record of an access token.
@@ -96,6 +101,7 @@ type refreshData struct {
 // a code only after the owner enters the client secret at /authorize.
 type clientReg struct {
 	id           string
+	name         string // client_name from registration: self-declared, shown at consent
 	redirectURIs []string
 	public       bool // token_endpoint_auth_method == "none" (no client secret)
 	secret       string
@@ -161,9 +167,10 @@ func NewProvider(cfg Config) (*Provider, error) {
 
 // registerClient stores a dynamically-registered client (RFC 7591). MCP
 // clients register as public (PKCE, no secret).
-func (p *Provider) registerClient(redirectURIs []string, public bool) *clientReg {
+func (p *Provider) registerClient(name string, redirectURIs []string, public bool) *clientReg {
 	reg := &clientReg{
 		id:           "mcp-" + randomToken()[:24],
+		name:         name,
 		redirectURIs: redirectURIs,
 		public:       public,
 		createdAt:    time.Now(),
@@ -265,12 +272,56 @@ func isLoopback(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
+// redirectSafe reports whether a dynamically-registered (public) client may
+// send the authorization code to uri. The MCP authorization spec requires
+// redirect URIs to be HTTPS or loopback: plain http to another machine leaks
+// the code on the wire, and schemes such as javascript: or data: run in the
+// browser instead of redirecting. Anything else (a native app's private
+// scheme, for example) is accepted only when the operator listed that exact
+// URI in VELLUM_REDIRECT_URIS.
+func (p *Provider) redirectSafe(uri string) bool {
+	for _, allowed := range p.cfg.RedirectURIs {
+		if uri == allowed {
+			return true
+		}
+	}
+	u, err := url.Parse(uri)
+	if err != nil || u.Host == "" || u.Fragment != "" || u.User != nil {
+		return false
+	}
+	return u.Scheme == "https" || (u.Scheme == "http" && isLoopback(u.Hostname()))
+}
+
+// cleanClientName makes a self-declared client_name safe to show: printable
+// characters only, trimmed, and short enough that it cannot push the rest of
+// the consent screen out of view.
+func cleanClientName(name string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(name) {
+		if !unicode.IsPrint(r) {
+			continue
+		}
+		if n == 60 {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // redirectAllowedFor validates a redirect URI for a specific client. A
 // registered client's own redirect_uris are its allowlist (loopback matches
 // on any port, RFC 8252); a client without registered URIs falls back to the
 // global VELLUM_REDIRECT_URIS allowlist.
 func (p *Provider) redirectAllowedFor(reg *clientReg, uri string) bool {
 	if uri == "" {
+		return false
+	}
+	// Checked here as well as at registration: clients registered by an
+	// older version (kept in the state file) never went through that check.
+	if reg.public && !p.redirectSafe(uri) {
 		return false
 	}
 	if len(reg.redirectURIs) == 0 {

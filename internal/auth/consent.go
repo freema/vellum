@@ -14,8 +14,11 @@ type consentTool struct {
 }
 
 // consentTools mirrors the MCP tool surface (PHY-111), grouped by scope kind.
+// TestConsentToolsMatchServer in internal/mcpserver keeps it in step with the
+// tools the server registers.
 var consentTools = []consentTool{
 	{"read_note", "read", "Read any note in the vault"},
+	{"read_notes", "read", "Read several notes in one call"},
 	{"search_notes", "read", "Fulltext + tag search across the vault"},
 	{"list_notes", "read", "List folders and note metadata"},
 	{"list_tags", "read", "List all tags with counts"},
@@ -31,6 +34,45 @@ var consentTools = []consentTool{
 	{"set_status", "write", "Set task status"},
 	{"move_note", "write", "Move notes between folders"},
 	{"delete_note", "delete", "Permanently remove a note"},
+}
+
+// curatorConsentTools are listed when VELLUM_CURATOR is on.
+var curatorConsentTools = []consentTool{
+	{"suggest_tags", "read", "Suggest tags for a note"},
+	{"suggest_links", "read", "Suggest notes to link"},
+	{"suggest_location", "read", "Suggest a folder for a note"},
+	{"find_orphans", "read", "Find notes nothing links to"},
+	{"find_untagged", "read", "Find notes without tags"},
+	{"find_inbox_stale", "read", "Find old notes left in the inbox"},
+	{"find_undescribed_folders", "read", "Find folders without a description"},
+}
+
+// shareConsentTools are listed when VELLUM_SHARING=on gives agents the share
+// tools. A share link is readable by anyone who has it, hence "write".
+var shareConsentTools = []consentTool{
+	{"share_note", "write", "Publish a note at a public link"},
+	{"unshare_note", "write", "Revoke a note's public link"},
+}
+
+// ConsentToolNames returns the tool names the consent screen lists for the
+// given optional tool groups.
+func ConsentToolNames(curator, shareTools bool) []string {
+	var names []string
+	for _, t := range consentToolsFor(curator, shareTools) {
+		names = append(names, t.Name)
+	}
+	return names
+}
+
+func consentToolsFor(curator, shareTools bool) []consentTool {
+	tools := append([]consentTool(nil), consentTools...)
+	if curator {
+		tools = append(tools, curatorConsentTools...)
+	}
+	if shareTools {
+		tools = append(tools, shareConsentTools...)
+	}
+	return tools
 }
 
 // Design tokens from DESIGN.md / design/Vellum-Auth.dc.html (artboard 1b).
@@ -70,6 +112,11 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
   h1 em { font-style: italic; }
   .signed { text-align: center; font-size: 13px; color: #7A7266; margin-top: 6px; }
   .signed .host { font-size: 12px; color: #8B6F47; }
+  .dest { margin: 18px 0 0; padding: 12px 14px; border: 1px solid #E0D4C1; background: #FFFFFF; border-radius: 8px; text-align: center; }
+  .dest-label { font-size: 12px; color: #7A7266; }
+  .dest-host { display: block; margin-top: 4px; font-size: 16px; font-weight: 600; color: #2A2622; word-break: break-all; }
+  .dest-warn { font-size: 11.5px; color: #8A3E29; line-height: 1.5; margin-top: 8px; }
+  .dest-note { font-size: 11.5px; color: #9A938A; line-height: 1.5; margin-top: 8px; }
   .tools { padding: 22px 34px 8px; }
   .tools-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
   .tools-title { font-size: 13px; font-weight: 600; }
@@ -124,6 +171,13 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
     </div>
     <h1 class="serif">Authorize <em>{{.ClientName}}</em> to connect</h1>
     <div class="signed">Vault at <span class="host mono">{{.Host}}</span></div>
+    <div class="dest">
+      <span class="dest-label">After you approve, access to this vault is sent to</span>
+      <span class="dest-host mono" id="redirect-host">{{.RedirectHost}}</span>
+      {{if .RedirectLocal}}<div class="dest-note">An app on this device.</div>
+      {{else}}<div class="dest-warn">Another site. Approve only if you started this connection there yourself.</div>{{end}}
+      {{if .NameUnverified}}<div class="dest-note">The name &ldquo;{{.ClientName}}&rdquo; is what the app calls itself; vellum cannot verify it.</div>{{end}}
+    </div>
   </div>
 
   <div class="tools">
@@ -184,6 +238,9 @@ type consentData struct {
 	CodeChallengeMethod string
 	Resource            string
 	Host                string
+	RedirectHost        string // where the code goes: scheme://host of the redirect URI
+	RedirectLocal       bool   // loopback redirect: an app on this device
+	NameUnverified      bool   // ClientName is self-declared (dynamic registration)
 	Tools               []consentTool
 	ToolCount           int
 	NeedsSecret         bool   // public client: approving requires the owner's secret
@@ -204,6 +261,25 @@ func (p *Provider) renderConsent(w http.ResponseWriter, status int, params autho
 		host = u.Host
 	}
 	reg, _ := p.lookupClient(params.clientID)
+	// The page names the client by what it registered as, never by a fixed
+	// brand: anyone can register a client, so a hard-coded "Claude" would vouch
+	// for whoever sent the link. The redirect destination is the fact the owner
+	// can actually check, so it is shown prominently.
+	name, unverified := "this app", false
+	if reg != nil {
+		switch {
+		case !reg.public:
+			name = reg.id
+		case reg.name != "":
+			name, unverified = reg.name, true
+		}
+	}
+	redirectHost, redirectLocal := params.redirectURI, false
+	if u, err := url.Parse(params.redirectURI); err == nil && u.Host != "" {
+		redirectHost = u.Scheme + "://" + u.Host
+		redirectLocal = isLoopback(u.Hostname())
+	}
+	tools := consentToolsFor(p.cfg.Curator, p.cfg.ShareTools)
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
@@ -216,7 +292,7 @@ func (p *Provider) renderConsent(w http.ResponseWriter, status int, params autho
 	w.WriteHeader(status)
 	_ = consentTmpl.Execute(w, consentData{
 		ClientID:            params.clientID,
-		ClientName:          "Claude",
+		ClientName:          name,
 		RedirectURI:         params.redirectURI,
 		State:               params.state,
 		Scope:               params.scope,
@@ -224,8 +300,11 @@ func (p *Provider) renderConsent(w http.ResponseWriter, status int, params autho
 		CodeChallengeMethod: params.codeChallengeMethod,
 		Resource:            params.resource,
 		Host:                host,
-		Tools:               consentTools,
-		ToolCount:           len(consentTools),
+		RedirectHost:        redirectHost,
+		RedirectLocal:       redirectLocal,
+		NameUnverified:      unverified,
+		Tools:               tools,
+		ToolCount:           len(tools),
 		NeedsSecret:         reg != nil && reg.public,
 		Error:               errMsg,
 	})

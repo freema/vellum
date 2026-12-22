@@ -61,12 +61,31 @@ func (p *Provider) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
 	}
+	// The redirect URI is where the authorization code goes, so it is checked
+	// before the client exists: HTTPS or loopback only (see redirectSafe).
+	if len(req.RedirectURIs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error":             "invalid_redirect_uri",
+			"error_description": "redirect_uris is required",
+		})
+		return
+	}
+	for _, uri := range req.RedirectURIs {
+		if !p.redirectSafe(uri) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error":             "invalid_redirect_uri",
+				"error_description": "redirect URIs must use https, or http on localhost; list any other URI in VELLUM_REDIRECT_URIS",
+			})
+			return
+		}
+	}
 	// vellum does not mint per-client secrets — every dynamic client is public
 	// and authenticates the token exchange with PKCE.
-	reg := p.registerClient(req.RedirectURIs, true)
+	reg := p.registerClient(cleanClientName(req.ClientName), req.RedirectURIs, true)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"client_id":                  reg.id,
 		"client_id_issued_at":        time.Now().Unix(),
+		"client_name":                reg.name,
 		"redirect_uris":              reg.redirectURIs,
 		"token_endpoint_auth_method": "none",
 		"grant_types":                []string{"authorization_code", "refresh_token"},

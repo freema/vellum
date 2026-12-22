@@ -28,6 +28,7 @@ type stateToken struct {
 }
 
 type stateClient struct {
+	Name         string    `json:"client_name,omitempty"`
 	RedirectURIs []string  `json:"redirect_uris"`
 	Public       bool      `json:"public"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -64,7 +65,7 @@ func (p *Provider) loadState() error {
 		if id == p.cfg.ClientID || !c.Public { // only DCR public clients; the configured one comes from env
 			continue
 		}
-		p.clients[id] = &clientReg{id: id, redirectURIs: c.RedirectURIs, public: true, createdAt: c.CreatedAt}
+		p.clients[id] = &clientReg{id: id, name: cleanClientName(c.Name), redirectURIs: c.RedirectURIs, public: true, createdAt: c.CreatedAt}
 	}
 	return nil
 }
@@ -84,7 +85,7 @@ func (p *Provider) saveLocked() {
 	}
 	for id, c := range p.clients {
 		if c.public {
-			s.Clients[id] = stateClient{c.redirectURIs, true, c.createdAt}
+			s.Clients[id] = stateClient{c.name, c.redirectURIs, true, c.createdAt}
 		}
 	}
 	if err := writeAtomic(p.cfg.StateFile, s); err != nil {
