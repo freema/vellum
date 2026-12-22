@@ -500,7 +500,9 @@ func TestClientIPTrustsProxyOnlyWhenTold(t *testing.T) {
 	if got := clientIP(r, false); got != "10.0.0.1" {
 		t.Errorf("untrusted proxy: clientIP = %q, want the socket address", got)
 	}
-	if got := clientIP(r, true); got != "203.0.113.9" {
-		t.Errorf("trusted proxy: clientIP = %q, want the first forwarded address", got)
+	// The first entry is whatever the client sent; only the last one was
+	// appended by the trusted proxy.
+	if got := clientIP(r, true); got != "10.0.0.2" {
+		t.Errorf("trusted proxy: clientIP = %q, want the address the proxy appended", got)
 	}
 }

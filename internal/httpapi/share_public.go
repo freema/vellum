@@ -222,11 +222,14 @@ func (l *ipLimiter) allow(ip string) bool {
 // clientIP is the address rate limiting counts against. Behind a proxy the
 // socket is always the proxy, so X-Forwarded-For is used — but only when the
 // operator has said there is a proxy, since the header is client-controlled.
+// Of its entries only the last was written by that proxy; everything before
+// it arrived from the client, who could otherwise pick a fresh "address" for
+// every request and never be limited. Same rule as the OAuth limiter.
 func clientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			if i := strings.IndexByte(xff, ','); i >= 0 {
-				xff = xff[:i]
+			if i := strings.LastIndexByte(xff, ','); i >= 0 {
+				xff = xff[i+1:]
 			}
 			if ip := strings.TrimSpace(xff); ip != "" {
 				return ip

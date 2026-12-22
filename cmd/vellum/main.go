@@ -242,6 +242,7 @@ func main() {
 			Shares:         shares,
 			Vault:          v,
 			TrustProxy:     cfg.TrustProxy,
+			PublicURL:      cfg.IssuerURL,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

@@ -12,7 +12,13 @@ import (
 
 	"github.com/freema/vellum/internal/activity"
 	"github.com/freema/vellum/internal/auth"
+	"github.com/freema/vellum/internal/vault"
 )
+
+// mcpInspectLimit is how much of an MCP request mcpRecord buffers to log the
+// tool call: a note at the vault's size limit, plus room for JSON escaping.
+// Larger requests pass through unlogged.
+const mcpInspectLimit = 2 * vault.DefaultMaxFileSize
 
 // mcpRecord wraps the /mcp handler to populate the activity recorder: every
 // authorized request touches a session (so the Connections panel is live) and
@@ -24,9 +30,16 @@ func mcpRecord(rec *activity.Recorder, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.Body != nil {
-			body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			if err == nil {
-				r.Body = io.NopCloser(bytes.NewReader(body))
+			// Only the part that is inspected is capped; the handler still gets
+			// the whole request. Replacing the body with the capped read used
+			// to cut every request over the cap short.
+			orig := r.Body
+			body, err := io.ReadAll(io.LimitReader(orig, mcpInspectLimit+1))
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(body), orig), orig}
+			if err == nil && len(body) <= mcpInspectLimit {
 				key := sessionKey(r)
 				clientID := ""
 				if info, ok := auth.TokenFromContext(r.Context()); ok {

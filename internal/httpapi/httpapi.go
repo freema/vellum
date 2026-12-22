@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -47,6 +49,9 @@ type Options struct {
 	Vault *vault.Vault
 	// TrustProxy makes the share rate limiter read X-Forwarded-For.
 	TrustProxy bool
+	// PublicURL is the address vellum is reached at (VELLUM_ISSUER_URL). With
+	// auth off, its host joins the Host allowlist: see hostCheck.
+	PublicURL string
 }
 
 // shareRateLimit bounds anonymous traffic per IP. A reader loads one page and
@@ -65,6 +70,10 @@ func NewRouter(version string, opts Options) http.Handler {
 	guard := func(h http.Handler) http.Handler {
 		if opts.Auth != nil {
 			h = opts.Auth.RequireBearer(h)
+		} else {
+			// Nothing but the network address protects an open vault, so a
+			// rebound DNS name must not count as that address.
+			h = hostCheck(allowedHosts(opts), h)
 		}
 		return originCheck(opts.AllowedOrigins, h)
 	}
@@ -203,6 +212,49 @@ func originCheck(allowed []string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// hostCheck guards the open (auth off) API and MCP endpoints against DNS
+// rebinding. A page on evil.example can point that name at 127.0.0.1 or a LAN
+// address and then call vellum "same-origin" from the visitor's browser; the
+// only trace is the Host header, which still says evil.example. So without
+// auth a request is served only when Host is an IP literal or localhost (a
+// rebound name is neither), or a name the operator configured: the host of
+// VELLUM_ISSUER_URL or of an allowed origin. With auth on this is not needed:
+// the attacker's page has no bearer token.
+func hostCheck(allowed map[string]bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !hostAllowed(allowed, r.Host) {
+			http.Error(w, "host not allowed: with auth off, vellum answers on localhost, on an IP address, "+
+				"or on the host of VELLUM_ISSUER_URL / VELLUM_ALLOWED_ORIGINS", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hostAllowed reports whether a Host header value passes hostCheck.
+func hostAllowed(allowed map[string]bool, hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if host == "localhost" || net.ParseIP(host) != nil {
+		return true
+	}
+	return host != "" && allowed[host]
+}
+
+// allowedHosts collects the host names the operator configured.
+func allowedHosts(opts Options) map[string]bool {
+	set := map[string]bool{}
+	for _, raw := range append([]string{opts.PublicURL}, opts.AllowedOrigins...) {
+		if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+			set[strings.ToLower(u.Hostname())] = true
+		}
+	}
+	return set
 }
 
 // sameOrigin reports whether the Origin header points at this server.

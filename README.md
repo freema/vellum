@@ -179,12 +179,14 @@ docker pull ghcr.io/freema/vellum:latest
 
 ```sh
 mkdir -p vault
-docker run --rm -p 8080:8080 -v "$PWD/vault:/vault" ghcr.io/freema/vellum
+docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/vault:/vault" ghcr.io/freema/vellum
 ```
 
 Open http://localhost:8080: that's your vault, served straight from
-`./vault`. Auth is off by default, which is fine on localhost; enable it
-before exposing anything (see below).
+`./vault`. Auth is off by default, which is fine on localhost: the
+`127.0.0.1:` in the command keeps the port off your network (a bare
+`-p 8080:8080` publishes it on every interface). Enable auth before
+exposing anything (see below).
 
 > **Linux bind mounts:** the container runs as a non-root user
 > (uid 65532, distroless), so the mounted directory must be writable by
@@ -238,7 +240,7 @@ curl http://localhost:8080/healthz
 Open http://localhost:8080, paste the client secret: that's your vault.
 
 Everything else is tunable from the same `.env`: pin the image with
-`VELLUM_IMAGE=ghcr.io/freema/vellum:1.14.0` (recommended for production,
+`VELLUM_IMAGE=ghcr.io/freema/vellum:1.14.1` (recommended for production,
 since `latest` moves), change the host port with `VELLUM_PORT`, plus any
 variable from the [configuration table](#configuration). The image already
 listens on all interfaces (`VELLUM_HOST=0.0.0.0`), so compose files need no
@@ -398,12 +400,12 @@ works the same as `vellum mcp`.
 | `AUTH_ENABLED` | `false` | OAuth 2.1 with a single client secret, **required for anything public** |
 | `VELLUM_CLIENT_ID` | `vellum` | OAuth client id |
 | `VELLUM_CLIENT_SECRET` | (none) | The access key (`openssl rand -hex 32`, min 32 chars) |
-| `VELLUM_ISSUER_URL` | `http://localhost:PORT` | **Public HTTPS URL when behind a proxy**; without it OAuth metadata advertises localhost and clients fail |
+| `VELLUM_ISSUER_URL` | `http://localhost:PORT` | **Public HTTPS URL when behind a proxy**; without it OAuth metadata advertises localhost and clients fail. With auth off, its host is also a host name `/mcp` + `/api` answer on (see `VELLUM_ALLOWED_ORIGINS`) |
 | `TRUST_PROXY` | `false` | Set `1` behind Caddy/Traefik so rate limiting sees real client IPs |
 | `VELLUM_AUTH_STATE_FILE` | (none) | Path of a JSON file that keeps OAuth tokens and registered clients across restarts (written `0600`; keep it **outside** the vault). Unset: tokens live in memory and every restart signs all clients out |
 | `CORS_ORIGINS` | claude.ai, claude.com | Origins receiving CORS headers (localhost always allowed) |
-| `VELLUM_ALLOWED_ORIGINS` | claude.ai, claude.com | Browser origins allowed on `/mcp` + `/api` (same-origin and localhost always pass) |
-| `VELLUM_REDIRECT_URIS` | any | Optional exact OAuth redirect allowlist |
+| `VELLUM_ALLOWED_ORIGINS` | claude.ai, claude.com | Browser origins allowed on `/mcp` + `/api` (same-origin and localhost always pass). With auth off, `/mcp` + `/api` answer only when the `Host` header is `localhost`, an IP address, or the host of one of these origins or of `VELLUM_ISSUER_URL`, which stops DNS rebinding; reaching an open vault by another name (`http://nas.local:8080`) needs that name here |
+| `VELLUM_REDIRECT_URIS` | none | Optional exact OAuth redirect allowlist. Clients that register themselves may only use `https://` redirect URIs or `http://` on localhost; list any other URI here to allow it, for example an app's own scheme such as `cursor://anysphere.cursor-mcp/oauth/callback` |
 | `VELLUM_INIT_STRUCTURE` | `true` | Create inbox/projects/archive in an empty vault |
 | `VELLUM_INBOX_DIR` / `VELLUM_PROJECTS_DIR` / `VELLUM_ARCHIVE_DIR` | `inbox`/`projects`/`archive` | Conventional directory names |
 | `VELLUM_CURATOR` | `off` | Enable the suggest_*/find_* context tools |
@@ -425,7 +427,7 @@ on a platform that gives you TLS and a public URL for free. vellum honours
 the `PORT` the platform injects, so the only three things that matter are the
 **same everywhere**:
 
-1. **Image**: `ghcr.io/freema/vellum:1.14.0` (pin a version, not `:latest`).
+1. **Image**: `ghcr.io/freema/vellum:1.14.1` (pin a version, not `:latest`).
 2. **A persistent volume mounted at `/vault`**. This is not optional: vellum
    stores every note as a file; without a persistent disk your vault is wiped
    on the next redeploy. (Serverless hosts like Vercel/Netlify/Cloudflare
@@ -445,11 +447,11 @@ metadata must advertise the real HTTPS host or Claude fails after the consent
 step.
 
 - **Railway**: New Project → Deploy from Docker image →
-  `ghcr.io/freema/vellum:1.14.0`. Add a Volume mounted at `/vault`, set the env
+  `ghcr.io/freema/vellum:1.14.1`. Add a Volume mounted at `/vault`, set the env
   above (Railway provides `PORT` and a `*.up.railway.app` domain).
 - **Render**: New → Web Service → *Deploy an existing image* →
-  `ghcr.io/freema/vellum:1.14.0`. Add a Disk mounted at `/vault`, set the env.
-- **Fly.io**: `fly launch --image ghcr.io/freema/vellum:1.14.0`, then
+  `ghcr.io/freema/vellum:1.14.1`. Add a Disk mounted at `/vault`, set the env.
+- **Fly.io**: `fly launch --image ghcr.io/freema/vellum:1.14.1`, then
   `fly volume create vault` and mount it at `/vault` in `fly.toml`; set the env
   with `fly secrets set VELLUM_CLIENT_SECRET=… VELLUM_ISSUER_URL=… TRUST_PROXY=1 AUTH_ENABLED=true`.
 
@@ -457,7 +459,7 @@ Then connect Claude to `https://<your-public-url>/mcp` (see
 [Connect Claude](#connect-claude)).
 
 **Coolify / Traefik**: point Coolify at the repo or image
-`ghcr.io/freema/vellum:1.14.0` (pin a version, not `:latest`), mount a
+`ghcr.io/freema/vellum:1.14.1` (pin a version, not `:latest`), mount a
 volume at `/vault`, set the env from the table above. Running raw
 compose behind Traefik, uncomment the labels in `docker-compose.yml`:
 
