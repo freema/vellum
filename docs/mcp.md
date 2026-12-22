@@ -71,7 +71,7 @@ and only genuinely destructive calls need a warning.
 | `append_to_note` | Append to note | additive | Append markdown to the end |
 | `prepend_to_note` | Prepend to note | additive | Insert at top of body (after frontmatter) |
 | `delete_note` | Delete note | destructive, idempotent | Delete a note |
-| `move_note` | Move note | — | Move/rename; backlinks follow; refuses existing targets |
+| `move_note` | Move note | — | Move/rename; refuses existing targets. Links in other notes are not rewritten: `[[name]]` links survive a move that keeps the file name, a rename breaks them |
 | `search_notes` | Search vault | read-only | Ranked (BM25F), diacritics- and typo-insensitive, matches Czech word forms (`faktury` finds `fakturu`); when no note has every word, the notes missing one come back with `relaxed: true`; tag AND-filter, dir scope, regex; every hit has a `score` from 0 to 1 and `min_score` drops weak ones; `max_results` (default 20) and `offset` to page, `total`, `truncated` and a `hint` when cut; `response_format: concise` for path, title, score and the line number of the first match only; `context_lines`, `max_snippets` (see [search.md](search.md)) |
 | `list_tags` | List tags | read-only | All tags with note counts |
 | `add_tags` | Add tags | idempotent | Add frontmatter tags |

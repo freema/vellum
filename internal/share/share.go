@@ -284,7 +284,7 @@ func (s *Store) RevokePrefix(dir string) []Share {
 }
 
 // Rename follows a note to its new path, so moving or renaming a shared note
-// does not break the link — the same promise move_note makes for backlinks.
+// does not break the link.
 // A share already sitting on the destination is replaced.
 func (s *Store) Rename(from, to string) bool {
 	from, to = strings.Trim(from, "/"), strings.Trim(to, "/")

@@ -74,7 +74,7 @@ func instructions(d Deps) string {
 - search_notes is case-, diacritics- and typo-insensitive; tags act as an AND-filter, and an empty query with tags is a pure tag filter. It returns 20 notes per call: total, truncated and hint say when more matched (narrow with tags or dir, or page with offset). response_format: concise gives just path, title, score and the line number of the first match per note. Each result has a 0 to 1 relevance score; min_score: 0.3 keeps the clear matches only.
 - list_notes always returns dirs, the direct subfolders with their note counts, also without recursive: list the root first to learn the vault's structure, then list the folder you need (200 notes per call, page with offset). To see what is new, call list_notes with recursive: true, sort: modified and since: 7d (or 24h, 2w, a date).
 - Long notes: ask read_note for the outline first, or use the line number from search_notes as start_line, then read just that section or range (lines count from 1 over the whole file, frontmatter included). The hash is always the whole note's, so it still works as expected_hash.
-- Notes connect via [[wikilinks]]; move_note keeps backlinks resolving. get_backlinks shows both directions.
+- Notes connect via [[wikilinks]]; get_backlinks shows both directions. move_note does not rewrite links: a [[name]] link still resolves after a move to another folder, but renaming the file breaks links to it, and path links break on any move. After a rename, run get_backlinks on the old path first and fix those notes with replace_in_note.
 - Tasks are notes with status frontmatter: set_status / list_tasks use backlog | in-progress | done.
 - Notes are also exposed as MCP resources (vellum://note/{path}); subscribe to one to receive resources/updated notifications when it changes.`
 	s += "\n- " + folderContextInstruction(d)
@@ -400,7 +400,7 @@ func registerTools(s *mcp.Server, d Deps) {
 	})
 
 	mcp.AddTool(s, editTool("move_note", "Move note",
-		"Move or rename a note. Backlink resolution follows the new location.",
+		"Move or rename a note. Links in other notes are not rewritten: [[name]] links survive a move that keeps the file name, a rename breaks them.",
 		false, false, // refuses existing targets, so content is never lost
 	), func(ctx context.Context, req *mcp.CallToolRequest, in moveNoteIn) (*mcp.CallToolResult, moveNoteOut, error) {
 		if err := d.Vault.Move(in.From, in.To); err != nil {

@@ -121,8 +121,7 @@ func expiryPhrase(sh share.Share) string {
 // ---- keeping links in step with the vault ----
 
 // shareFollow moves a link to the note's new path. Renaming or filing a note
-// must not break a link that was already handed out — the same promise
-// move_note makes for backlinks.
+// must not break a link that was already handed out.
 func (a *API) shareFollow(from, to string) {
 	if a.Shares != nil {
 		a.Shares.Rename(from, to)

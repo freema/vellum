@@ -71,7 +71,7 @@ A link points at a note, not at a path, so:
 | What happens to the note | What happens to the link |
 | --- | --- |
 | Edited (web, MCP, or your editor) | Keeps working, shows the new content |
-| Renamed or moved | **Follows it** — same promise `move_note` makes for backlinks |
+| Renamed or moved | **Follows it**: the link is kept on the note, whatever its path |
 | Moved onto another shared note | The overwritten note's link dies with it |
 | Deleted | Revoked |
 | Its folder deleted | Revoked, along with every other link inside |
