@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ApiClient } from './lib/api'
 import Connect from './auth/Connect'
 import Workspace from './workspace/Workspace'
@@ -71,6 +71,7 @@ export default function App() {
 function WikilinkResolver({ api }: { api: ApiClient }) {
   const { target = '' } = useParams()
   const navigate = useNavigate()
+  const { state } = useLocation()
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
@@ -80,10 +81,10 @@ function WikilinkResolver({ api }: { api: ApiClient }) {
         notes.find((n) => stem(n.path) === want) ??
         notes.find((n) => n.title.toLowerCase() === want) ??
         notes.find((n) => n.path.toLowerCase() === want || n.path.toLowerCase() === `${want}.md`)
-      if (match) navigate(`/n/${match.path}`, { replace: true })
+      if (match) navigate(`/n/${match.path}`, { replace: true, state })
       else setFailed(true)
     })
-  }, [api, target, navigate])
+  }, [api, target, navigate, state])
 
   if (failed) return <Navigate to="/" replace />
   return null

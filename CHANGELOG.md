@@ -6,6 +6,74 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.15.0] — 2026-12-22
+
+### Added
+- **The folder tree goes as deep as your vault does**
+  ([#16](https://github.com/freema/vellum/issues/16)). It used to stop one
+  level below Projects, so a note in `projects/app/docs/api/` could be
+  found by search but not by browsing. Every folder with subfolders now
+  has a caret, under Projects, Inbox, Archive and your own top folders.
+  Selecting, creating, deleting, dragging a note onto a folder and
+  **Move to…** work at any level. As before, a folder lists the notes of
+  its subfolders too, and its number counts them.
+- The tree expands down to the open note on load and when you open a note
+  from search, and it remembers which folders you left open.
+- **The workspace works on a phone**
+  ([#15](https://github.com/freema/vellum/issues/15)). Up to 760px wide it
+  shows one pane at a time: Folders, Notes, Note. The control at the left of
+  the top bar and the phone's own Back button both go one step back, also
+  after opening a direct link to a note. Search and new note stay in the
+  top bar, everything else from it is in the ⋯ menu. A note opens in
+  Preview and a new one in Edit, with the formatting buttons in one row that
+  stays in view while you type.
+- On a phone, ⋯ on every folder creates a note or a folder in it.
+- On a phone, search, Help, Connections, Activity and Public links fill the
+  screen and menus open at the bottom of it, each with a × to close it. The
+  phone's Back button closes what is open before it leaves the page.
+- The connect screen, the authorize page, public note pages and the error
+  pages fit a phone. The authorize page shows who is asking and where access
+  goes first, and the list of tools last.
+
+### Changed
+- Between 761 and 1080px the folder tree and the list get narrower, so the
+  editor keeps at least 360px. Up to 900px, Split puts the text above the
+  preview instead of next to it.
+- The guided tour starts by itself only in a window wider than 760px. On a
+  phone it is in Help, with steps for the one-pane layout.
+- The dialog before deleting a folder also says how many subfolders go
+  with it.
+- A folder name that starts with a dot (`..` included) is refused with a
+  reason instead of "Could not create folder".
+
+### Fixed
+- A single folder the server cannot read no longer hides every empty
+  folder from the tree.
+- Leaving a note within a second of the last keystroke updates its row in
+  the list too.
+- A formatting button pressed before the caret was put anywhere writes at the
+  end of the note. It used to write in front of the frontmatter, and the note
+  lost its tags and status.
+- The sign-in card no longer cuts off the GitHub button on a narrow screen.
+- A long word, address or table in a shared note no longer makes the public
+  page wider than the phone.
+- Up to 1080px, error rows in Activity are no longer centred and cut at the
+  sides, and the messages at the bottom no longer hide behind a panel.
+- Leaving a note that someone else changed in the meantime says that your last
+  edits were not applied. They used to be dropped without a word.
+
+### Security
+- **Creating or deleting a folder and moving a note act on exactly the
+  path you send.** `DELETE /api/folders/a%2Fb%2F..` used to resolve the
+  `..` and delete all of `a`. A `..` segment is now refused with 400,
+  also when it stays inside the vault, in the REST API and in
+  `move_note`. So is a folder path that starts with `/`, which used to be
+  read as a path inside the vault. Nothing outside the vault was ever
+  reachable, and the workspace never sent such paths.
+- **Dot folders can no longer be deleted through the API.** Creating a
+  folder or moving a note into one was already refused, but
+  `DELETE /api/folders/.git` was not.
+
 ## [1.14.1] — 2026-12-22
 
 ### Security
@@ -807,7 +875,8 @@ First stable release.
 - Walking skeleton: `/healthz`, distroless Docker image + compose, GitHub
   Actions CI and multi-arch release to GHCR, Taskfile.
 
-[Unreleased]: https://github.com/freema/vellum/compare/v1.14.1...HEAD
+[Unreleased]: https://github.com/freema/vellum/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/freema/vellum/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/freema/vellum/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/freema/vellum/compare/v1.13.2...v1.14.0
 [1.13.2]: https://github.com/freema/vellum/compare/v1.13.1...v1.13.2

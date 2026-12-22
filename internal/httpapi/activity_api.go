@@ -448,12 +448,13 @@ func (a *API) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		apiError(w, err)
 		return
 	}
-	a.recordUser("organize", strings.Trim(req.Path, "/"), "created folder")
-	writeJSON(w, http.StatusOK, map[string]string{"created": strings.Trim(req.Path, "/")})
+	path := strings.TrimRight(req.Path, "/")
+	a.recordUser("organize", path, "created folder")
+	writeJSON(w, http.StatusOK, map[string]string{"created": path})
 }
 
 func (a *API) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
-	path := strings.Trim(r.PathValue("path"), "/")
+	path := strings.TrimRight(r.PathValue("path"), "/")
 	prefix := path + "/"
 	var affected []string
 	for _, e := range a.Index.All() {

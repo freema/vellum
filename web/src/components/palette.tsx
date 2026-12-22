@@ -1,12 +1,17 @@
 import type { ReactNode } from 'react'
+import { EscMark } from './overlay'
 
 export function CommandPalette({
   query,
   onQueryChange,
+  onClose,
+  placeholder,
   children,
 }: {
   query: string
   onQueryChange?: (q: string) => void
+  onClose?: () => void
+  placeholder?: string
   children: ReactNode
 }) {
   return (
@@ -15,11 +20,16 @@ export function CommandPalette({
         <span className="v-palette__icon">⌕</span>
         <input
           className="v-palette__query"
+          aria-label="Search notes"
+          placeholder={placeholder}
           value={query}
           onChange={(e) => onQueryChange?.(e.target.value)}
           autoFocus
+          enterKeyHint="search"
         />
-        <span className="v-palette__esc">esc</span>
+        <span className="v-palette__esc" role="button" aria-label="Close" onClick={onClose}>
+          <EscMark />
+        </span>
       </div>
       <div className="v-palette__results">{children}</div>
       <div className="v-palette__footer">

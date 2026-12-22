@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ApiClient,
   ConflictError,
@@ -24,7 +24,9 @@ import { CommandPalette, PaletteItem, Highlight } from '../components/palette'
 import { MarkdownView } from '../components/markdown'
 import { LogoMark } from '../components/Logo'
 import { Icon, GithubMark, type IconName } from '../components/Icon'
+import { BackCloses, EscMark, SheetClose } from '../components/overlay'
 import { usePersistedState } from '../lib/usePersistedState'
+import { isPhone, usePhone } from '../lib/usePhone'
 
 /** The open editor's unsaved state, shared with the workspace (see carryDraft). */
 type LiveDraft = { path: string; content: string; saved: string; etag: string } | null
@@ -32,6 +34,15 @@ type LiveDraft = { path: string; content: string; saved: string; etag: string } 
 type TypeFilter = 'all' | 'task' | 'knowledge'
 type ViewMode = 'edit' | 'split' | 'preview'
 type Toast = { text: string; tone: 'ok' | 'danger' }
+
+/** What a phone shows, one at a time. It follows from the URL: a note, a list
+ * (any filter, `dir=` for the whole vault), or neither. */
+type Pane = 'folders' | 'notes' | 'note'
+type Address = { pathname: string; search: string }
+/** Kept with every history entry: the address of the one before it, which is
+ * where Back leads. Missing on an entry the app did not open itself. */
+type NavState = { back?: Address } | null
+const FILTERS = ['dir', 'tags', 'type', 'status']
 
 const STATUS: Record<string, { label: string; dot: string; soft: string; text: string }> = {
   backlog: {
@@ -55,7 +66,13 @@ const STATUS: Record<string, { label: string; dot: string; soft: string; text: s
 }
 const STATUS_ORDER = ['backlog', 'in-progress', 'done'] as const
 
-const TOUR = [
+interface TourStep {
+  id: string
+  place?: 'right' | 'below-left' | 'below-right'
+  title: string
+  body: string
+}
+const TOUR: TourStep[] = [
   {
     id: 'tourSearch',
     place: 'below-left',
@@ -116,7 +133,61 @@ const TOUR = [
     title: 'Help anytime',
     body: 'Reopen this tour and the markdown cheatsheet from here whenever you need it.',
   },
-] as const
+]
+// A phone shows one pane at a time, so there each step names the one it needs.
+const PHONE_TOUR: (TourStep & { pane: Pane; edit?: boolean })[] = [
+  {
+    pane: 'folders',
+    id: 'tourTree',
+    place: 'below-right',
+    title: 'Your vault',
+    body: 'Folders live here. Tap one to see its notes; the ⋯ next to it adds a note or a folder inside.',
+  },
+  {
+    pane: 'folders',
+    id: 'tourNewFolder',
+    title: 'New folder',
+    body: 'Add a folder at the top level of the vault with the ＋ button.',
+  },
+  {
+    pane: 'folders',
+    id: 'tourSearch',
+    title: 'Find anything',
+    body: 'Search across every note and #tag, from any screen.',
+  },
+  {
+    pane: 'notes',
+    id: 'tourList',
+    place: 'below-right',
+    title: 'Notes & filters',
+    body: 'Notes in the open folder. Filter by task / knowledge and by status, tap one to open it.',
+  },
+  {
+    pane: 'notes',
+    id: 'tourBack',
+    title: 'One step back',
+    body: 'The label says where it leads. The phone’s own Back button does the same.',
+  },
+  {
+    pane: 'note',
+    id: 'tourModes',
+    title: 'Edit · Preview',
+    body: 'A note opens for reading. Switch to Edit to write raw markdown.',
+  },
+  {
+    pane: 'note',
+    edit: true,
+    id: 'tourToolbar',
+    title: 'Format markdown',
+    body: 'Bold, headings, lists, checkboxes and links — or just type the syntax by hand. Swipe the row for more.',
+  },
+  {
+    pane: 'note',
+    id: 'tourMore',
+    title: 'Everything else',
+    body: 'Connections, notifications, activity and Help are in here. Help has this tour too.',
+  },
+]
 
 function noteType(e: NoteEntry): 'task' | 'knowledge' {
   return e.type === 'task' ? 'task' : 'knowledge'
@@ -127,6 +198,18 @@ function basename(path: string): string {
 function dirname(path: string): string {
   const i = path.lastIndexOf('/')
   return i < 0 ? '' : path.slice(0, i)
+}
+// The folders above dir, top one first: a/b/c → a, a/b.
+function parentDirs(dir: string): string[] {
+  const parts = dir.split('/')
+  return parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'))
+}
+// Path order that keeps a folder's subfolders right below it. A plain sort
+// would put `projects-old` between `projects` and `projects/demo`.
+function byTreeOrder(a: string, b: string): number {
+  const x = a.replaceAll('/', '\0')
+  const y = b.replaceAll('/', '\0')
+  return x < y ? -1 : x > y ? 1 : 0
 }
 // Mirrors the server's slugify (internal/vault/structure.go) so a note named
 // in the UI gets the same filename an MCP write_note would have picked. Two
@@ -164,6 +247,20 @@ function truncateSlug(slug: string): string {
 function isUnnamed(path: string): boolean {
   return /^untitled(-\d+)?\.md$/i.test(basename(path))
 }
+function isInside(path: string, dir: string): boolean {
+  return dir === '' || path.startsWith(dir + '/')
+}
+// The name a folder goes by in the tree; '' is the whole vault.
+function folderName(dir: string): string {
+  if (!dir) return 'All notes'
+  return ['inbox', 'projects', 'archive'].includes(dir) ? dirLabel(dir) : basename(dir)
+}
+// Notes pane listing dir, with nothing else filtered.
+function listAddress(dir: string, tag = ''): Address {
+  const params = new URLSearchParams({ dir })
+  if (tag) params.set('tags', tag)
+  return { pathname: '/', search: `?${params}` }
+}
 // friendly label for the currently selected directory (for placeholders)
 function dirLabel(dir: string): string {
   if (!dir) return 'the vault'
@@ -173,6 +270,8 @@ function dirLabel(dir: string): string {
 
 export default function Workspace({ api, version }: { api: ApiClient; version: string }) {
   const navigate = useNavigate()
+  const { pathname, search, state, key: entryKey } = useLocation()
+  const back = (state as NavState)?.back
   const params = useParams()
   const selectedPath = params['*'] || ''
   // Which note is open *now*: a move or delete finishes several round trips
@@ -213,10 +312,10 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           }
           return next
         },
-        { replace: true },
+        { replace: true, state },
       )
     },
-    [setSearchParams],
+    [setSearchParams, state],
   )
   const setSelectedDir = useCallback((dir: string) => patchFilters({ dir }), [patchFilters])
   const setTypeFilter = useCallback(
@@ -229,6 +328,17 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
     [patchFilters],
   )
 
+  const phone = usePhone()
+  const pane: Pane = selectedPath
+    ? 'note'
+    : FILTERS.some((f) => searchParams.has(f))
+      ? 'notes'
+      : 'folders'
+  // Edit or Preview on a phone. Not the desktop's sticky preference: a note
+  // opens for reading and a new one for writing. Held here because naming a
+  // new note remounts the editor.
+  const [phoneMode, setPhoneMode] = useState<'edit' | 'preview'>('preview')
+
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [theme, setTheme] = usePersistedState<'light' | 'dark'>('vellum_theme', () =>
@@ -236,12 +346,21 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
   )
   const [toast, setToast] = useState<Toast | null>(null)
   const [saving, setSaving] = useState(false)
-  const [projectsOpen, setProjectsOpen] = usePersistedState('vellum_projects_open', true)
+  // Expanded folders of the tree, by path. Held here and not in the tree, so
+  // a re-scan or a note switch leaves it alone.
+  const [openDirs, setOpenDirs] = usePersistedState<string[]>('vellum_tree_open', ['projects'])
+  // The folder last revealed; a new object each time, so that revealing the
+  // same folder again scrolls the tree back to it.
+  const [revealed, setRevealed] = useState({ dir: '' })
   const [dragPath, setDragPath] = useState<string | null>(null)
   const [dropDir, setDropDir] = useState<string | null>(null)
-  const [tourStep, setTourStep] = useState<number | null>(null)
+  // The step and the layout it was started in: the two have different steps.
+  const [tour, setTour] = useState<{ phone: boolean; step: number } | null>(null)
+  const tourSteps = phone ? PHONE_TOUR : TOUR
+  const tourStep = tour?.phone === phone ? tour.step : null
   const [folders, setFolders] = useState<string[]>([])
-  const [addingFolder, setAddingFolder] = useState(false)
+  // The folder that gets the new one while its name is typed ('' = vault root).
+  const [addingFolder, setAddingFolder] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null)
 
@@ -519,11 +638,11 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       if (e.key === 'Escape') {
         setPaletteOpen(false)
         setHelpOpen(false)
-        setTourStep(null)
+        setTour(null)
         setConnOpen(false)
         setNotifOpen(false)
         setActivityOpen(false)
-        setAddingFolder(false)
+        setAddingFolder(null)
       }
     }
     window.addEventListener('keydown', handler)
@@ -534,7 +653,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
   const startTour = useCallback(() => {
     setHelpOpen(false)
     setPaletteOpen(false)
-    setTourStep(0)
+    setTour({ phone: isPhone(), step: 0 })
   }, [])
   useEffect(() => {
     let seen = false
@@ -543,24 +662,21 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
     } catch {
       /* private mode */
     }
-    if (seen) return
-    const t = window.setTimeout(() => setTourStep(0), 700)
+    // On a phone it would cover most of the screen; there it is only in Help.
+    if (seen || isPhone()) return
+    const t = window.setTimeout(startTour, 700)
     return () => window.clearTimeout(t)
-  }, [])
+  }, [startTour])
   const endTour = useCallback(() => {
     try {
-      localStorage.setItem('vellum_onboarded', '1')
+      if (!isPhone()) localStorage.setItem('vellum_onboarded', '1')
     } catch {
       /* ignore */
     }
-    setTourStep(null)
+    setTour(null)
   }, [])
 
   // ---- derived tree data ----
-  const inDir = useCallback(
-    (e: NoteEntry, dir: string) => dir === '' || e.path.startsWith(dir + '/'),
-    [],
-  )
   const counts = useMemo(() => {
     const byDir = new Map<string, number>()
     for (const e of entries) {
@@ -597,51 +713,135 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
     return set
   }, [folders, counts])
 
-  const projectDirs = useMemo(
-    () => [...dirSet].filter((d) => /^projects\/[^/]+$/.test(d)).sort(),
-    [dirSet],
-  )
-
-  const otherTopDirs = useMemo(() => {
-    const dirs = new Set<string>()
-    for (const d of dirSet) {
-      if (d.includes('/')) continue
-      if (d !== 'inbox' && d !== 'projects' && d !== 'archive') dirs.add(d)
+  // The tree itself: folder → its direct subfolders, '' for the vault root.
+  const childDirs = useMemo(() => {
+    const byParent = new Map<string, string[]>()
+    for (const d of [...dirSet].sort()) {
+      const siblings = byParent.get(dirname(d))
+      if (siblings) siblings.push(d)
+      else byParent.set(dirname(d), [d])
     }
-    return [...dirs].sort()
+    return byParent
   }, [dirSet])
 
   const allDirs = useMemo(() => {
     const set = new Set<string>(['inbox', 'projects', 'archive', ...dirSet])
-    return [...set].sort()
+    return [...set].sort(byTreeOrder)
   }, [dirSet])
+
+  const toggleDir = useCallback(
+    (dir: string) =>
+      setOpenDirs((open) => (open.includes(dir) ? open.filter((d) => d !== dir) : [...open, dir])),
+    [setOpenDirs],
+  )
+  // Expand everything above dir, so that its own row shows in the tree.
+  const revealDir = useCallback(
+    (dir: string) => {
+      if (!dir) return
+      setOpenDirs((open) => {
+        const missing = parentDirs(dir).filter((d) => !open.includes(d))
+        return missing.length ? [...open, ...missing] : open
+      })
+      setRevealed({ dir })
+    },
+    [setOpenDirs],
+  )
+  // The open note's folder and the selected one are revealed when they change
+  // (which includes the first load). Going through the notes of one folder
+  // changes neither, so a branch the user has just collapsed stays collapsed.
+  const noteDir = dirname(selectedPath)
+  useEffect(() => revealDir(noteDir), [noteDir, revealDir])
+  useEffect(() => revealDir(selectedDir), [selectedDir, revealDir])
 
   const listEntries = useMemo(() => {
     return entries
-      .filter((e) => inDir(e, selectedDir))
+      .filter((e) => isInside(e.path, selectedDir))
       .filter((e) => typeFilter === 'all' || noteType(e) === typeFilter)
       .filter((e) => statusFilter === '' || e.status === statusFilter)
       .filter((e) => activeTags.every((t) => e.tags?.includes(t)))
       .sort((a, b) => b.modTime - a.modTime)
-  }, [entries, selectedDir, typeFilter, statusFilter, activeTags, inDir])
+  }, [entries, selectedDir, typeFilter, statusFilter, activeTags])
+
+  // The phone's tour only puts another pane on show, with the first note of the
+  // list if none is open. The address stays, so closing the tour at any step
+  // leaves the workspace and the history as they were.
+  const phoneStep = phone && tourStep !== null ? PHONE_TOUR[tourStep] : null
+  const shownPane = phoneStep?.pane ?? pane
+  const shownPath = selectedPath || (phoneStep && (listEntries[0] ?? entries[0])?.path) || ''
 
   // All client-side navigation goes through goto so the filter query string
   // survives — switching notes must not drop an active folder/tag filter.
   const goto = useCallback(
-    (pathname: string, replace = false) => {
-      const search = searchParams.toString()
-      navigate({ pathname, search: search ? `?${search}` : '' }, { replace })
+    (to: string, replace = false) => {
+      navigate(
+        { pathname: to, search },
+        { replace, state: { back: replace ? back : { pathname, search } } },
+      )
     },
-    [navigate, searchParams],
+    [navigate, pathname, search, back],
   )
 
   const openNote = useCallback(
     (path: string) => {
       setPaletteOpen(false)
-      goto(`/n/${path}`)
+      setPhoneMode('preview')
+      // Already open (picked again from search): no second history entry.
+      if (path === selectedPath) return
+      if (phone && pane === 'folders') {
+        // From search or ＋: its folder goes in between, to go back to.
+        const list = listAddress(dirname(path))
+        navigate(list, { state: { back: { pathname, search } } })
+        navigate({ ...list, pathname: `/n/${path}` }, { state: { back: list } })
+      } else {
+        goto(`/n/${path}`)
+      }
     },
-    [goto],
+    [goto, navigate, phone, pane, pathname, search, selectedPath],
   )
+
+  // Folders → Notes on a phone. The wide layout has both side by side and
+  // only narrows the list (setSelectedDir).
+  const openList = (list: Address) => navigate(list, { state: { back: { pathname, search } } })
+
+  // Opened below the top level (a link to a note, a bookmarked list, a window
+  // made narrower): put the levels above into the history, so that Back goes
+  // up through them instead of out of the app.
+  const seeded = useRef('')
+  useEffect(() => {
+    if (!phone || back || pane === 'folders' || seeded.current === entryKey) return
+    seeded.current = entryKey
+    const filters = new URLSearchParams(search)
+    const dir = filters.get('dir')
+    if (pane === 'notes') filters.set('dir', dir ?? '')
+    else if (dir === null || !isInside(selectedPath, dir)) filters.set('dir', noteDir)
+    const top = { pathname: '/', search: '' }
+    const list = { pathname: '/', search: `?${filters}` }
+    navigate(top, { replace: true })
+    navigate(list, { state: { back: top } })
+    if (pane === 'note') navigate({ ...list, pathname }, { state: { back: list } })
+  }, [phone, back, pane, entryKey, selectedPath, noteDir, pathname, search, navigate])
+
+  // Another note, or the same one reopened, is for reading again.
+  useEffect(() => {
+    const onPop = () => setPhoneMode('preview')
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const noteTitle = (path: string) => entries.find((e) => e.path === path)?.title ?? basename(path)
+  const backLabel = () => {
+    if (phoneStep) return shownPane === 'note' ? folderName(selectedDir) : 'Folders'
+    if (!back?.search && !back?.pathname.startsWith('/n/')) return 'Folders'
+    if (!back.pathname.startsWith('/n/')) {
+      return folderName(new URLSearchParams(back.search).get('dir') ?? '')
+    }
+    const path = back.pathname.slice(3)
+    try {
+      return noteTitle(decodeURIComponent(path))
+    } catch {
+      return noteTitle(path) // a bare % in the file name
+    }
+  }
 
   // A new note starts unnamed: the file follows the title as soon as the user
   // types one (see nameFromTitle). The writes are create-only — the local
@@ -663,6 +863,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       setNamePath(path)
       await refresh()
       openNote(path)
+      setPhoneMode('edit')
       showToast(`New note in ${dir.split('/').pop()}`)
     } catch (err) {
       if (!(err instanceof AuthError)) showToast('Could not create note', 'danger')
@@ -696,6 +897,22 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
     [api, showToast],
   )
 
+  // The open note got another path. The editor remounts there, so the caret has
+  // to come along, or the on-screen keyboard closes in the middle of a word.
+  const caret = useRef<[number, number] | null>(null)
+  const follow = useCallback(
+    (from: string, to: string) => {
+      if (from !== selectedPathRef.current) return
+      const el = document.activeElement
+      caret.current =
+        el instanceof HTMLTextAreaElement && el.classList.contains('ws-editor__raw')
+          ? [el.selectionStart, el.selectionEnd]
+          : null
+      goto(`/n/${to}`, true)
+    },
+    [goto],
+  )
+
   // Give an unnamed note the filename its title asks for (issue #1): a note
   // created from the UI would otherwise stay untitled.md in the vault no
   // matter what the user called it in the editor.
@@ -721,7 +938,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           }
           await refresh()
           await carryDraft(from, to)
-          if (from === selectedPathRef.current) goto(`/n/${to}`, true)
+          follow(from, to)
           showToast(`Saved as ${name}`)
           return
         }
@@ -730,7 +947,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         if (!(err instanceof AuthError)) showToast('Could not name the file', 'danger')
       }
     },
-    [api, entries, refresh, carryDraft, goto, showToast],
+    [api, entries, refresh, carryDraft, follow, showToast],
   )
 
   // ---- path-level actions ----
@@ -742,7 +959,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         await api.moveNote(from, to)
         await refresh()
         await carryDraft(from, to)
-        if (from === selectedPathRef.current) goto(`/n/${to}`, true)
+        follow(from, to)
         showToast(`Moved to ${dir.split('/').pop()}`)
       } catch (err) {
         if (err instanceof ExistsError) showToast('A note of that name is already there', 'danger')
@@ -752,7 +969,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         setDropDir(null)
       }
     },
-    [api, refresh, carryDraft, goto, showToast],
+    [api, refresh, carryDraft, follow, showToast],
   )
 
   const renameNote = useCallback(
@@ -772,14 +989,14 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         await api.moveNote(from, to)
         await refresh()
         await carryDraft(from, to)
-        if (from === selectedPathRef.current) goto(`/n/${to}`, true)
+        follow(from, to)
         showToast('Renamed')
       } catch (err) {
         if (err instanceof ExistsError) showToast('That name is already taken', 'danger')
         else if (!(err instanceof AuthError)) showToast('Rename failed', 'danger')
       }
     },
-    [api, refresh, carryDraft, goto, showToast],
+    [api, refresh, carryDraft, follow, showToast],
   )
 
   const deleteNote = useCallback(
@@ -787,13 +1004,16 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       try {
         await api.deleteNote(path)
         await refresh()
-        if (path === selectedPathRef.current) goto('/', true)
+        if (path === selectedPathRef.current) {
+          if (phone) navigate(-1)
+          else goto('/', true)
+        }
         showToast('Note deleted', 'danger')
       } catch (err) {
         if (!(err instanceof AuthError)) showToast('Delete failed', 'danger')
       }
     },
-    [api, refresh, goto, showToast],
+    [api, refresh, goto, navigate, phone, showToast],
   )
 
   const deleteFolder = useCallback(
@@ -805,44 +1025,77 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         // One history operation: drop the dir filter and leave the open note
         // together when both pointed inside the deleted folder.
         const inside = (p: string) => p === dir || p.startsWith(dir + '/')
+        setOpenDirs((open) => open.filter((d) => !inside(d)))
         const next = new URLSearchParams(searchParams)
         if (inside(selectedDir)) next.delete('dir')
         if (inside(selectedPath)) {
-          navigate({ pathname: '/', search: next.toString() ? `?${next}` : '' }, { replace: true })
+          navigate(
+            { pathname: '/', search: next.toString() ? `?${next}` : '' },
+            { replace: true, state },
+          )
         } else if (inside(selectedDir)) {
-          setSearchParams(next, { replace: true })
+          setSearchParams(next, { replace: true, state })
         }
         showToast(`Folder deleted${r.notes ? ` · ${r.notes} note${r.notes === 1 ? '' : 's'}` : ''}`, 'danger')
       } catch (err) {
         if (!(err instanceof AuthError)) showToast('Could not delete folder', 'danger')
       }
     },
-    [api, refresh, selectedPath, selectedDir, searchParams, setSearchParams, navigate, showToast],
+    [
+      api,
+      refresh,
+      selectedPath,
+      selectedDir,
+      searchParams,
+      setSearchParams,
+      state,
+      setOpenDirs,
+      navigate,
+      showToast,
+    ],
   )
 
   const addFolder = useCallback(
     async (rawName: string) => {
-      setAddingFolder(false)
-      const name = rawName.trim().replace(/^\/+|\/+$/g, '')
-      if (!name) return
-      const path = selectedDir ? `${selectedDir}/${name}` : name
+      setAddingFolder(null)
+      // `a/b` makes both levels at once, like mkdir -p.
+      const segments = rawName.split('/').map((s) => s.trim()).filter(Boolean)
+      if (segments.length === 0) return
+      // Same rule as the server, and it covers `..` too: a dot folder is
+      // skipped by the vault scan, so it would never show up here.
+      if (segments.some((s) => s.startsWith('.'))) {
+        showToast('A folder name can’t start with a dot', 'danger')
+        return
+      }
+      const name = segments.join('/')
+      const path = addingFolder ? `${addingFolder}/${name}` : name
       try {
         await api.createFolder(path)
         await refresh()
-        if (selectedDir === 'projects' || selectedDir.startsWith('projects/')) setProjectsOpen(true)
-        setSelectedDir(path)
+        if (phone) revealDir(path) // selecting would leave the tree
+        else setSelectedDir(path)
         showToast(`Folder “${name}” created`)
       } catch (err) {
         if (!(err instanceof AuthError)) showToast('Could not create folder', 'danger')
       }
     },
-    [api, refresh, selectedDir, setSelectedDir, setProjectsOpen, showToast],
+    [api, refresh, addingFolder, phone, revealDir, setSelectedDir, showToast],
   )
 
+  const shownEntry = entries.find((e) => e.path === shownPath)
+  const subfolderCount =
+    folderToDelete === null
+      ? 0
+      : [...dirSet].filter((d) => d.startsWith(folderToDelete + '/')).length
+
   return (
-    <div className="ws" ref={rootRef}>
+    <div className={`ws ws--${shownPane}`} ref={rootRef}>
       <TopBar
         version={version}
+        backTo={shownPane === 'folders' ? null : backLabel()}
+        onBack={() => navigate(-1)}
+        title={shownPane === 'note' ? noteTitle(shownPath) : folderName(selectedDir)}
+        onCreate={() => void createNote()}
         activeTags={activeTags}
         onRemoveTag={(t) => setActiveTags(activeTags.filter((x) => x !== t))}
         onOpenPalette={() => setPaletteOpen(true)}
@@ -863,17 +1116,16 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           counts={counts}
           matchCounts={matchCounts}
           filtering={activeTags.length > 0}
-          projectDirs={projectDirs}
-          otherTopDirs={otherTopDirs}
+          childDirs={childDirs}
+          openDirs={openDirs}
+          onToggleDir={toggleDir}
+          revealed={revealed}
           selectedDir={selectedDir}
-          onSelectDir={setSelectedDir}
-          projectsOpen={projectsOpen}
-          onToggleProjects={() => setProjectsOpen((o) => !o)}
+          onSelectDir={phone ? (dir) => openList(listAddress(dir)) : setSelectedDir}
           addingFolder={addingFolder}
-          selectedLabel={dirLabel(selectedDir)}
-          onStartAddFolder={() => setAddingFolder(true)}
+          onStartAddFolder={setAddingFolder}
           onAddFolder={addFolder}
-          onCancelAddFolder={() => setAddingFolder(false)}
+          onCancelAddFolder={() => setAddingFolder(null)}
           refreshing={refreshing}
           onRefresh={doRefresh}
           onDeleteFolder={setFolderToDelete}
@@ -881,9 +1133,11 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           tags={tags}
           activeTags={activeTags}
           onToggleTag={(t) =>
-            setActiveTags(
-              activeTags.includes(t) ? activeTags.filter((x) => x !== t) : [...activeTags, t],
-            )
+            phone
+              ? openList(listAddress('', t))
+              : setActiveTags(
+                  activeTags.includes(t) ? activeTags.filter((x) => x !== t) : [...activeTags, t],
+                )
           }
           onClearTags={() => setActiveTags([])}
           totalNotes={entries.length}
@@ -900,6 +1154,8 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           statusFilter={statusFilter}
           onTypeFilter={setTypeFilter}
           onStatusFilter={setStatusFilter}
+          activeTags={activeTags}
+          onRemoveTag={(t) => setActiveTags(activeTags.filter((x) => x !== t))}
           onOpen={openNote}
           onHover={(p) => api.prefetchNote(p)}
           onCreate={() => void createNote()}
@@ -911,24 +1167,30 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           sharedPaths={shareByPath}
         />
         <EditorPanel
-          key={selectedPath}
+          key={shownPath}
           api={api}
-          path={selectedPath}
+          path={shownPath}
+          tags={shownEntry && (shownEntry.tags ?? [])}
           allDirs={allDirs}
+          phoneMode={phoneStep?.edit ? 'edit' : phoneMode}
+          onPhoneMode={setPhoneMode}
           onSaved={refresh}
           onSavingChange={setSaving}
           onMove={moveToDir}
           onRename={renameNote}
           onNameFromTitle={nameFromTitle}
           liveDraft={liveDraft}
+          caret={caret}
           focusTitle={selectedPath !== '' && selectedPath === namePath}
           onTitleFocused={clearNamePath}
           onDelete={deleteNote}
           onOpenPalette={() => setPaletteOpen(true)}
-          onBack={() => goto('/')}
+          onBack={() =>
+            phone ? navigate(listAddress('inbox'), { replace: true, state }) : goto('/')
+          }
           showToast={showToast}
           sharing={sharing}
-          share={shareByPath.get(selectedPath)}
+          share={shareByPath.get(shownPath)}
           onShare={shareNote}
           onUnshare={unshareNote}
           onManageShares={() => setSharesOpen(true)}
@@ -936,24 +1198,23 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       </div>
       <footer className="ws-statusbar">
         {selectedPath ? (
-          <span>
-            <span className="ws-statusbar__dir">
-              {selectedPath.includes('/')
-                ? selectedPath.slice(0, selectedPath.lastIndexOf('/') + 1)
-                : ''}
-            </span>
+          <span className="ws-statusbar__path" title={selectedPath}>
+            <span className="ws-statusbar__dir">{noteDir}</span>
+            {noteDir && <span className="ws-statusbar__slash">/</span>}
             <span className="ws-statusbar__file">{basename(selectedPath)}</span>
           </span>
         ) : (
-          <span className="ws-statusbar__dir">{selectedDir || 'vault'}</span>
+          <span className="ws-statusbar__dir" title={selectedDir || undefined}>
+            {selectedDir || 'vault'}
+          </span>
         )}
         <span className="ws-statusbar__spacer" />
-        <span>{entries.length} notes</span>
-        <span className="ws-statusbar__sep">·</span>
-        <span>md</span>
+        <span className="ws-statusbar__extra">{entries.length} notes</span>
+        <span className="ws-statusbar__extra ws-statusbar__sep">·</span>
+        <span className="ws-statusbar__extra">md</span>
         {selectedPath && (
           <>
-            <span className="ws-statusbar__sep">·</span>
+            <span className="ws-statusbar__extra ws-statusbar__sep">·</span>
             <span className={saving ? 'ws-statusbar__dirty' : 'ws-statusbar__saved'}>
               {saving ? 'Saving…' : 'Saved ✓'}
             </span>
@@ -961,7 +1222,16 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         )}
       </footer>
       {paletteOpen && (
-        <PaletteOverlay api={api} onClose={() => setPaletteOpen(false)} onOpen={openNote} />
+        <PaletteOverlay
+          api={api}
+          onClose={() => setPaletteOpen(false)}
+          onOpen={(path) => {
+            // Also when the note sits in the folder that is already open: a
+            // search result says nothing about where the tree stands.
+            revealDir(dirname(path))
+            openNote(path)
+          }}
+        />
       )}
       {offline && (
         <div className="ws-overlay-scrim">
@@ -1039,10 +1309,14 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       )}
       {folderToDelete !== null && (
         <div className="ws-overlay ws-overlay--center" onClick={() => setFolderToDelete(null)}>
+          <BackCloses onClose={() => setFolderToDelete(null)} />
           <div className="v-modal" style={{ width: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="v-modal__title">Delete this folder?</div>
             <div className="v-modal__body">
-              The folder <span className="v-modal__code">{folderToDelete}</span> and its{' '}
+              The folder <span className="v-modal__code">{folderToDelete}</span>
+              {subfolderCount > 0 &&
+                `, its ${subfolderCount} subfolder${subfolderCount === 1 ? '' : 's'}`}{' '}
+              and its{' '}
               <b style={{ color: 'var(--danger)' }}>
                 {entries.filter((e) => e.path.startsWith(folderToDelete + '/')).length}
               </b>{' '}
@@ -1072,10 +1346,13 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       )}
       {tourStep !== null && (
         <TourOverlay
+          steps={tourSteps}
           step={tourStep}
           rootRef={rootRef}
-          onPrev={() => setTourStep(Math.max(0, tourStep - 1))}
-          onNext={() => (tourStep >= TOUR.length - 1 ? endTour() : setTourStep(tourStep + 1))}
+          onPrev={() => setTour({ phone, step: Math.max(0, tourStep - 1) })}
+          onNext={() =>
+            tourStep >= tourSteps.length - 1 ? endTour() : setTour({ phone, step: tourStep + 1 })
+          }
           onSkip={endTour}
         />
       )}
@@ -1085,8 +1362,24 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
 
 // ---------------------------------------------------------------- top bar
 
+/** Tags the list is filtered by, each with a × to drop it. */
+function ActiveTags({ tags, onRemove }: { tags: string[]; onRemove: (t: string) => void }) {
+  return tags.map((t) => (
+    <span key={t} className="ws-active-tag">
+      #{t}
+      <span role="button" aria-label={`Remove the filter #${t}`} onClick={() => onRemove(t)}>
+        ×
+      </span>
+    </span>
+  ))
+}
+
 function TopBar({
   version,
+  backTo,
+  onBack,
+  title,
+  onCreate,
   activeTags,
   onRemoveTag,
   onOpenPalette,
@@ -1103,6 +1396,12 @@ function TopBar({
   onOpenShares,
 }: {
   version: string
+  /** Phone: where the back control leads, null on the top level. */
+  backTo: string | null
+  onBack: () => void
+  /** Phone: the open folder or note. */
+  title: string
+  onCreate: () => void
   activeTags: string[]
   onRemoveTag: (t: string) => void
   onOpenPalette: () => void
@@ -1119,101 +1418,151 @@ function TopBar({
   shareCount: number | null
   onOpenShares: () => void
 }) {
+  // On a phone everything right of the search sits in one ⋯ menu.
+  const [menuOpen, setMenuOpen] = useState(false)
+  const closeMenu = () => setMenuOpen(false)
   return (
     <header className="ws-topbar">
+      {backTo !== null && (
+        <button
+          id="tourBack"
+          className="ws-topbar__back"
+          onClick={onBack}
+          aria-label={`Back to ${backTo}`}
+        >
+          <Icon name="chevron" size={20} />
+          <span>{backTo}</span>
+        </button>
+      )}
+      <span className="ws-topbar__title">{title}</span>
       <div className="ws-topbar__brand">
         <LogoMark size={27} variant="paper" surface="var(--bg)" />
         <span className="ws-topbar__wordmark">vellum</span>
       </div>
       <span className="ws-topbar__divider" />
-      <button id="tourSearch" className="ws-topbar__search" onClick={onOpenPalette}>
+      <button
+        id="tourSearch"
+        className="ws-topbar__search"
+        onClick={onOpenPalette}
+        aria-label="Search notes"
+      >
         <Icon name="search" size={15} className="ws-topbar__search-icon" />
         <span className="ws-topbar__search-placeholder">Search notes…</span>
         <span className="ws-topbar__kbd">⌘K</span>
       </button>
       <span className="ws-topbar__tags">
-        {activeTags.map((t) => (
-          <span key={t} className="ws-active-tag">
-            #{t}
-            <span onClick={() => onRemoveTag(t)}>×</span>
-          </span>
-        ))}
+        <ActiveTags tags={activeTags} onRemove={onRemoveTag} />
       </span>
       <span className="ws-topbar__spacer" />
-      <button className="ws-conn-pill" onClick={onOpenConnections} title="MCP connections">
-        <span className="ws-conn-pill__dot" />
-        <span className="ws-conn-pill__count">{connActiveCount}</span>
-        <span className="ws-conn-pill__label">connected</span>
-      </button>
-      <a
-        id="tourStar"
-        className="ws-star"
-        href="https://github.com/freema/vellum"
-        target="_blank"
-        rel="noopener"
-        title="Star Vellum on GitHub"
-      >
-        <GithubMark size={14} />
-        <span className="ws-star__label">Star</span>
-        {starCount != null && (
-          <span className="ws-star__count">
-            <span className="ws-star__glyph">★</span>
-            {starCount}
-          </span>
-        )}
-      </a>
-      <span className="ws-topbar__version">{version}</span>
-      <button className="ws-icon-btn" onClick={onToggleTheme} title="Toggle midnight ink">
-        <Icon name="moon" size={16} />
+      <button className="ws-icon-btn ws-topbar__new" onClick={onCreate} aria-label="New note">
+        <Icon name="plus" size={20} />
       </button>
       <button
-        id="notifBtn"
-        className="ws-icon-btn ws-notif-btn"
-        onClick={onOpenNotifications}
-        title="Notifications"
+        id="tourMore"
+        className="ws-icon-btn ws-notif-btn ws-topbar__more"
+        onClick={() => setMenuOpen((o) => !o)}
+        aria-label={menuOpen ? 'Close' : 'More'}
+        aria-expanded={menuOpen}
       >
-        <Icon name="bell" size={16} />
-        {unreadCount > 0 && <span className="ws-notif-btn__dot" />}
+        <Icon name={menuOpen ? 'x' : 'more'} size={menuOpen ? 18 : 20} />
+        {!menuOpen && (unreadCount > 0 || errorCount > 0) && <span className="ws-notif-btn__dot" />}
       </button>
-      {shareCount !== null && (
-        <button
-          id="sharesBtn"
-          className="ws-icon-btn ws-shares-btn"
-          onClick={onOpenShares}
-          title="Public links"
-        >
-          <Icon name="share" size={16} />
-          {shareCount > 0 && <span className="ws-shares-btn__badge">{shareCount}</span>}
-        </button>
+      {menuOpen && (
+        <>
+          <BackCloses onClose={closeMenu} />
+          <div className="ws-popover-scrim" onClick={closeMenu} />
+        </>
       )}
-      <button
-        id="activityBtn"
-        className="ws-icon-btn ws-activity-btn"
-        onClick={onOpenActivity}
-        title="Activity, errors & curator log"
+      <div
+        className={`ws-topbar__menu${menuOpen ? ' ws-topbar__menu--open' : ''}`}
+        onClick={closeMenu}
       >
-        <Icon name="activity" size={16} />
-        {errorCount > 0 && <span className="ws-activity-btn__badge">{errorCount}</span>}
-      </button>
-      <button id="tourHelp" className="ws-icon-btn" onClick={onOpenHelp} title="Help & tour">
-        <Icon name="help" size={16} />
-      </button>
+        <button className="ws-conn-pill" onClick={onOpenConnections} title="MCP connections">
+          <span className="ws-conn-pill__dot" />
+          <span className="ws-topbar__label">Connections</span>
+          <span className="ws-conn-pill__count">{connActiveCount}</span>
+          <span className="ws-conn-pill__label">connected</span>
+        </button>
+        <a
+          id="tourStar"
+          className="ws-star"
+          href="https://github.com/freema/vellum"
+          target="_blank"
+          rel="noopener"
+          title="Star Vellum on GitHub"
+        >
+          <GithubMark size={14} />
+          <span className="ws-topbar__label">Star on GitHub</span>
+          <span className="ws-star__label">Star</span>
+          {starCount != null && (
+            <span className="ws-star__count">
+              <span className="ws-star__glyph">★</span>
+              {starCount}
+            </span>
+          )}
+        </a>
+        <span className="ws-topbar__version">{version}</span>
+        <button className="ws-icon-btn" onClick={onToggleTheme} title="Toggle midnight ink">
+          <Icon name="moon" size={16} />
+          <span className="ws-topbar__label">Light or dark</span>
+        </button>
+        <button
+          id="notifBtn"
+          className="ws-icon-btn ws-notif-btn"
+          onClick={onOpenNotifications}
+          title="Notifications"
+        >
+          <Icon name="bell" size={16} />
+          <span className="ws-topbar__label">Notifications</span>
+          {unreadCount > 0 && <span className="ws-notif-btn__dot" />}
+        </button>
+        {shareCount !== null && (
+          <button
+            id="sharesBtn"
+            className="ws-icon-btn ws-shares-btn"
+            onClick={onOpenShares}
+            title="Public links"
+          >
+            <Icon name="share" size={16} />
+            <span className="ws-topbar__label">Public links</span>
+            {shareCount > 0 && <span className="ws-shares-btn__badge">{shareCount}</span>}
+          </button>
+        )}
+        <button
+          id="activityBtn"
+          className="ws-icon-btn ws-activity-btn"
+          onClick={onOpenActivity}
+          title="Activity, errors & curator log"
+        >
+          <Icon name="activity" size={16} />
+          <span className="ws-topbar__label">Activity</span>
+          {errorCount > 0 && <span className="ws-activity-btn__badge">{errorCount}</span>}
+        </button>
+        <button id="tourHelp" className="ws-icon-btn" onClick={onOpenHelp} title="Help & tour">
+          <Icon name="help" size={16} />
+          <span className="ws-topbar__label">Help</span>
+        </button>
+      </div>
     </header>
   )
 }
 
 // ---------------------------------------------------------------- tree
 
+// Deeper folders keep the indent of this level: the panel is 220px wide, and
+// a few more steps would leave no room for the names.
+const MAX_INDENT = 6
+
 function TreePanel({
   counts,
   matchCounts,
   filtering,
-  projectDirs,
-  otherTopDirs,
+  childDirs,
+  openDirs,
+  onToggleDir,
+  revealed,
   selectedDir,
   onSelectDir,
-  projectsOpen,
-  onToggleProjects,
   tags,
   activeTags,
   onToggleTag,
@@ -1223,7 +1572,6 @@ function TreePanel({
   onDropDir,
   onDragOverDir,
   addingFolder,
-  selectedLabel,
   onStartAddFolder,
   onAddFolder,
   onCancelAddFolder,
@@ -1236,12 +1584,15 @@ function TreePanel({
   counts: Map<string, number>
   matchCounts: Map<string, number>
   filtering: boolean
-  projectDirs: string[]
-  otherTopDirs: string[]
+  /** Folder → its direct subfolders; '' holds the folders of the vault root. */
+  childDirs: Map<string, string[]>
+  /** Paths of the expanded folders. */
+  openDirs: string[]
+  onToggleDir: (dir: string) => void
+  /** The folder to bring into view, see revealDir. */
+  revealed: { dir: string }
   selectedDir: string
   onSelectDir: (dir: string) => void
-  projectsOpen: boolean
-  onToggleProjects: () => void
   tags: TagCount[]
   activeTags: string[]
   onToggleTag: (t: string) => void
@@ -1250,9 +1601,9 @@ function TreePanel({
   dragging: boolean
   onDropDir: (dir: string) => void
   onDragOverDir: (dir: string | null) => void
-  addingFolder: boolean
-  selectedLabel: string
-  onStartAddFolder: () => void
+  /** The folder a new one is being named in, null when none is. */
+  addingFolder: string | null
+  onStartAddFolder: (dir: string) => void
   onAddFolder: (name: string) => void
   onCancelAddFolder: () => void
   refreshing: boolean
@@ -1266,15 +1617,41 @@ function TreePanel({
   const [folderMenu, setFolderMenu] = useState<{
     dir: string
     label: string
+    deletable: boolean
     x: number
     y: number
   } | null>(null)
+  // A phone has no selected folder for ＋ to work in, so there every folder
+  // has the menu and can get a note or a subfolder from it.
+  const phone = usePhone()
 
   // Tag filter state: the query narrows by name; the list caps at TAG_LIMIT
   // until expanded (searching always shows every match). The expansion is a
   // sticky preference; the query is per-visit.
   const [tagQuery, setTagQuery] = useState('')
   const [tagsExpanded, setTagsExpanded] = usePersistedState('vellum_tags_expanded', false)
+
+  // Scroll a revealed folder into view as soon as its row exists, which on a
+  // fresh load is only once the folder list is here, and leave one more row
+  // visible past it. Moves this panel alone; scrollIntoView would scroll
+  // everything around it as well.
+  const treeRef = useRef<HTMLElement>(null)
+  const scrollTo = useRef('')
+  useEffect(() => {
+    scrollTo.current = revealed.dir
+  }, [revealed])
+  useEffect(() => {
+    const tree = treeRef.current
+    // (On a phone the tree may be out of sight; then it waits.)
+    if (!tree || !tree.clientHeight || !scrollTo.current || childDirs.size === 0) return
+    const row = tree.querySelector(`[data-dir="${CSS.escape(scrollTo.current)}"]`)
+    if (!row) return
+    scrollTo.current = ''
+    const view = tree.getBoundingClientRect()
+    const at = row.getBoundingClientRect()
+    if (at.top < view.top) tree.scrollTop -= view.top - at.top + at.height
+    else if (at.bottom > view.bottom) tree.scrollTop += at.bottom - view.bottom + at.height
+  })
 
   const dropProps = (dir: string) => ({
     onDragOver: (e: React.DragEvent) => {
@@ -1307,64 +1684,88 @@ function TreePanel({
     return <span className="ws-tree__count">{total}</span>
   }
 
-  const kebab = (dir: string, label: string) => (
+  const kebab = (dir: string, label: string, deletable: boolean) => (
     <span
       className={`ws-tree__kebab${folderMenu?.dir === dir ? ' ws-tree__kebab--open' : ''}`}
       title="Folder actions"
+      role="button"
+      aria-label={`Actions for ${label}`}
       onClick={(e) => {
         e.stopPropagation()
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-        setFolderMenu(folderMenu?.dir === dir ? null : { dir, label, x: r.right, y: r.bottom })
+        setFolderMenu(
+          folderMenu?.dir === dir ? null : { dir, label, deletable, x: r.right, y: r.bottom },
+        )
       }}
     >
       ⋯
     </span>
   )
 
-  const row = (
+  // One folder and, when it is expanded, everything below it. The folders of
+  // the vault root have the wider row; from there on every level is a child
+  // row, one indent step further in.
+  const folderRows = (
     dir: string,
+    depth: number,
     label: string,
     icon: IconName,
-    opts: {
-      badge?: boolean
-      caret?: 'open' | 'closed'
-      onCaret?: () => void
-      deletable?: boolean
-    } = {},
-  ) => {
+    opts: { badge?: boolean; deletable?: boolean } = {},
+  ): React.ReactNode => {
+    const children = childDirs.get(dir) ?? []
+    const open = children.length > 0 && openDirs.includes(dir)
     const selected = selectedDir === dir
-    const isDrop = dropDir === dir
-    return (
-      <div
-        className={`ws-tree__row${selected ? ' ws-tree__row--selected' : ''}${isDrop ? ' ws-tree__row--drop' : ''}`}
-        onClick={() => onSelectDir(selected ? '' : dir)}
-        {...dropProps(dir)}
+    const selectedClass = depth === 0 ? ' ws-tree__row--selected' : ' ws-tree__child--active'
+    const caret = children.length > 0 && (
+      <button
+        className="ws-tree__toggle"
+        aria-expanded={open}
+        aria-label={`${open ? 'Collapse' : 'Expand'} ${label}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          onToggleDir(dir)
+        }}
       >
-        <span
-          className="ws-tree__caret"
-          onClick={
-            opts.onCaret
-              ? (e) => {
-                  e.stopPropagation()
-                  opts.onCaret?.()
-                }
-              : undefined
-          }
+        {open ? '▾' : '▸'}
+      </button>
+    )
+    return (
+      <Fragment key={dir}>
+        <div
+          className={`ws-tree__row${depth > 0 ? ' ws-tree__child' : ''}${selected ? selectedClass : ''}${dropDir === dir ? ' ws-tree__row--drop' : ''}`}
+          title={dir}
+          data-dir={dir}
+          onClick={() => onSelectDir(selected ? dirname(dir) : dir)}
+          {...dropProps(dir)}
         >
-          {opts.caret ? (opts.caret === 'open' ? '▾' : '▸') : ''}
-        </span>
-        <span className="ws-tree__glyph">
-          <Icon name={icon} size={14} />
-        </span>
-        <span className="ws-tree__name">{label}</span>
-        {opts.deletable && kebab(dir, label)}
-        {renderCount(dir, !!opts.badge)}
-      </div>
+          {depth === 0 ? (
+            <span className="ws-tree__caret">{caret}</span>
+          ) : (
+            <span
+              className="ws-tree__rail"
+              style={{ '--level': Math.min(depth, MAX_INDENT) } as React.CSSProperties}
+            >
+              {caret}
+            </span>
+          )}
+          <span className="ws-tree__glyph">
+            <Icon name={icon} size={depth === 0 ? 14 : 13} />
+          </span>
+          <span className="ws-tree__name">{label}</span>
+          {(opts.deletable || phone) && kebab(dir, label, !!opts.deletable)}
+          {renderCount(dir, !!opts.badge)}
+        </div>
+        {open &&
+          children.map((d) => folderRows(d, depth + 1, basename(d), 'folder', { deletable: true }))}
+      </Fragment>
     )
   }
+  const otherTopDirs = (childDirs.get('') ?? []).filter(
+    (d) => d !== 'inbox' && d !== 'projects' && d !== 'archive',
+  )
 
   return (
-    <aside id="tourTree" className="ws-tree vscroll">
+    <aside id="tourTree" className="ws-tree vscroll" ref={treeRef}>
       <div className="ws-tree__head">
         <span className="ws-tree__label">Vault</span>
         <span className="ws-tree__head-right">
@@ -1380,14 +1781,14 @@ function TreePanel({
           <button
             id="tourNewFolder"
             className="ws-tree__add"
-            onClick={onStartAddFolder}
+            onClick={() => onStartAddFolder(selectedDir)}
             title="New folder"
           >
             <Icon name="plus" size={14} />
           </button>
         </span>
       </div>
-      {addingFolder && (
+      {addingFolder !== null && (
         <div className="ws-tree__newfolder">
           <span className="ws-tree__newfolder-glyph">
             <Icon name="folder" size={13} />
@@ -1395,7 +1796,8 @@ function TreePanel({
           <input
             className="ws-tree__newfolder-input"
             autoFocus
-            placeholder={`New folder in ${selectedLabel}`}
+            placeholder={`New folder in ${dirLabel(addingFolder)}`}
+            title={`New folder in ${addingFolder || 'the vault'}`}
             onKeyDown={(e) => {
               if (e.key === 'Enter') onAddFolder((e.target as HTMLInputElement).value)
               else if (e.key === 'Escape') {
@@ -1407,34 +1809,18 @@ function TreePanel({
           />
         </div>
       )}
-      {row('inbox', 'Inbox', 'inbox', { badge: true })}
-      {row('projects', 'Projects', 'folder', {
-        caret: projectsOpen ? 'open' : 'closed',
-        onCaret: onToggleProjects,
-      })}
-      {projectsOpen &&
-        projectDirs.map((dir) => {
-          const active = selectedDir === dir
-          const isDrop = dropDir === dir
-          return (
-            <div
-              key={dir}
-              className={`ws-tree__row ws-tree__child${active ? ' ws-tree__child--active' : ''}${isDrop ? ' ws-tree__row--drop' : ''}`}
-              onClick={() => onSelectDir(active ? 'projects' : dir)}
-              {...dropProps(dir)}
-            >
-              <span className="ws-tree__rail" />
-              <span className="ws-tree__glyph" style={active ? { color: 'var(--accent)' } : undefined}>
-                <Icon name="folder" size={13} />
-              </span>
-              <span className="ws-tree__name">{dir.split('/')[1]}</span>
-              {kebab(dir, dir.split('/')[1])}
-              {renderCount(dir, false)}
-            </div>
-          )
-        })}
-      {otherTopDirs.map((dir) => row(dir, dir, 'folder', { deletable: true }))}
-      {row('archive', 'Archive', 'archive')}
+      <div className="ws-tree__row ws-tree__all" onClick={() => onSelectDir('')}>
+        <span className="ws-tree__caret" />
+        <span className="ws-tree__glyph">
+          <Icon name="list" size={14} />
+        </span>
+        <span className="ws-tree__name">{folderName('')}</span>
+        <span className="ws-tree__count">{totalNotes}</span>
+      </div>
+      {folderRows('inbox', 0, 'Inbox', 'inbox', { badge: true })}
+      {folderRows('projects', 0, 'Projects', 'folder')}
+      {otherTopDirs.map((dir) => folderRows(dir, 0, dir, 'folder', { deletable: true }))}
+      {folderRows('archive', 0, 'Archive', 'archive')}
       <div className="ws-tree__divider" />
       {(() => {
         const TAG_LIMIT = 12
@@ -1502,12 +1888,16 @@ function TreePanel({
       })()}
       {folderMenu && (
         <div className="ws-folder-menu-backdrop" onClick={() => setFolderMenu(null)}>
+          <BackCloses onClose={() => setFolderMenu(null)} />
           <div
             className="ws-folder-menu"
-            style={{ top: folderMenu.y + 4, left: Math.max(8, folderMenu.x - 186) }}
+            style={phone ? {} : { top: folderMenu.y + 4, left: Math.max(8, folderMenu.x - 186) }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="ws-folder-menu__label">{folderMenu.label}</div>
+            <div className="ws-sheet-head">
+              <div className="ws-folder-menu__label">{folderMenu.label}</div>
+              <SheetClose onClose={() => setFolderMenu(null)} />
+            </div>
             <div
               className="ws-folder-menu__item"
               onClick={() => {
@@ -1519,17 +1909,32 @@ function TreePanel({
               <span className="ws-folder-menu__glyph">＋</span>
               New note here
             </div>
-            <div
-              className="ws-folder-menu__item ws-folder-menu__item--danger"
-              onClick={() => {
-                const d = folderMenu.dir
-                setFolderMenu(null)
-                onDeleteFolder(d)
-              }}
-            >
-              <Icon name="trash" size={13} />
-              Delete folder…
-            </div>
+            {phone && (
+              <div
+                className="ws-folder-menu__item"
+                onClick={() => {
+                  const d = folderMenu.dir
+                  setFolderMenu(null)
+                  onStartAddFolder(d)
+                }}
+              >
+                <Icon name="folder" size={13} />
+                New folder here
+              </div>
+            )}
+            {folderMenu.deletable && (
+              <div
+                className="ws-folder-menu__item ws-folder-menu__item--danger"
+                onClick={() => {
+                  const d = folderMenu.dir
+                  setFolderMenu(null)
+                  onDeleteFolder(d)
+                }}
+              >
+                <Icon name="trash" size={13} />
+                Delete folder…
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1547,6 +1952,8 @@ function ListPanel({
   statusFilter,
   onTypeFilter,
   onStatusFilter,
+  activeTags,
+  onRemoveTag,
   onOpen,
   onHover,
   onCreate,
@@ -1561,6 +1968,8 @@ function ListPanel({
   statusFilter: string
   onTypeFilter: (t: TypeFilter) => void
   onStatusFilter: (s: string) => void
+  activeTags: string[]
+  onRemoveTag: (t: string) => void
   onOpen: (path: string) => void
   onHover: (path: string) => void
   onCreate: () => void
@@ -1569,12 +1978,24 @@ function ListPanel({
   /** Notes that currently have a public link, keyed by path. */
   sharedPaths: Map<string, ShareLink>
 }) {
+  const phone = usePhone()
+  // Coming back from a note keeps the place in the list, another folder or tag
+  // starts at the top.
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const listed = `${selectedDir}#${activeTags.join()}`
+  useEffect(() => {
+    if (phone && bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [phone, listed])
   const crumb = selectedDir === '' ? 'vault' : selectedDir.split('/').join(' / ')
   return (
     <section id="tourList" className="ws-list">
       <div className="ws-list__header">
-        <div className="ws-list__crumb-row">
-          <span className="ws-list__crumb">{crumb}</span>
+        <div
+          className={`ws-list__crumb-row${selectedDir.includes('/') ? '' : ' ws-list__crumb-row--top'}`}
+        >
+          <span className="ws-list__crumb" title={selectedDir || undefined}>
+            {crumb}
+          </span>
           <button className="ws-list__add" onClick={onCreate} title="New note">
             <Icon name="plus" size={16} />
           </button>
@@ -1620,15 +2041,20 @@ function ListPanel({
             ))}
           </div>
         )}
+        {activeTags.length > 0 && (
+          <div className="ws-list__tags">
+            <ActiveTags tags={activeTags} onRemove={onRemoveTag} />
+          </div>
+        )}
       </div>
-      <div className="ws-list__body vscroll">
+      <div className="ws-list__body vscroll" ref={bodyRef}>
         {entries.map((e) => (
           <div
             key={e.path}
             className={`ws-note-row${e.path === selectedPath ? ' ws-note-row--active' : ''}`}
             onClick={() => onOpen(e.path)}
             onMouseEnter={() => onHover(e.path)}
-            draggable
+            draggable={!phone}
             onDragStart={(ev) => {
               ev.dataTransfer.effectAllowed = 'move'
               onDragStart(e.path)
@@ -1692,6 +2118,9 @@ const TOOLBAR: { icon?: IconName; label?: string; title: string; kind: FormatKin
   { icon: 'link', title: 'Link a note', kind: 'wiki' },
 ]
 
+const MODES: ViewMode[] = ['edit', 'split', 'preview']
+const PHONE_MODES: ViewMode[] = ['edit', 'preview']
+
 /** Editor-pane error states per design/Vellum-Error-Pages.dc.html: a missing
  * deep link (404), a note deleted while open (410) and a failed read (500). */
 function NoteErrorState({
@@ -1710,7 +2139,7 @@ function NoteErrorState({
   const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : ''
   const searchBtn = (
     <button className="v-btn v-btn--secondary" onClick={onOpenPalette}>
-      Search the vault ⌘K
+      Search the vault <span className="ws-key">⌘K</span>
     </button>
   )
   const backBtn = (primary: boolean) => (
@@ -1775,7 +2204,7 @@ function NoteErrorState({
       </div>
       <div className="ws-err__actions">
         <button className="v-btn v-btn--primary" onClick={onOpenPalette}>
-          Search the vault ⌘K
+          Search the vault <span className="ws-key">⌘K</span>
         </button>
         {backBtn(false)}
       </div>
@@ -1786,13 +2215,17 @@ function NoteErrorState({
 function EditorPanel({
   api,
   path,
+  tags,
   allDirs,
+  phoneMode,
+  onPhoneMode,
   onSaved,
   onSavingChange,
   onMove,
   onRename,
   onNameFromTitle,
   liveDraft,
+  caret,
   focusTitle,
   onTitleFocused,
   onDelete,
@@ -1807,13 +2240,19 @@ function EditorPanel({
 }: {
   api: ApiClient
   path: string
+  /** The note's tags as last listed: unlike note.tags they follow a save. */
+  tags?: string[]
   allDirs: string[]
+  phoneMode: 'edit' | 'preview'
+  onPhoneMode: (mode: 'edit' | 'preview') => void
   onSaved: () => void
   onSavingChange: (saving: boolean) => void
   onMove: (from: string, dir: string) => void
   onRename: (from: string, name: string) => void
   onNameFromTitle: (from: string, title: string) => void
   liveDraft: React.RefObject<LiveDraft>
+  /** Where the caret stood when the note's path changed under it. */
+  caret: React.RefObject<[number, number] | null>
   focusTitle: boolean
   onTitleFocused: () => void
   onDelete: (path: string) => void
@@ -1828,6 +2267,8 @@ function EditorPanel({
   onManageShares: () => void
 }) {
   const navigate = useNavigate()
+  const { pathname, search } = useLocation()
+  const phone = usePhone()
   const [note, setNote] = useState<Note | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<'notfound' | 'gone' | 'error' | null>(null)
@@ -1838,7 +2279,8 @@ function EditorPanel({
   // The view mode is a sticky global preference: the panel remounts per note
   // (key={path}), so plain state would snap back to split on every switch.
   const [rawMode, setMode] = usePersistedState<ViewMode>('vellum_editor_mode', 'split')
-  const mode: ViewMode = rawMode === 'edit' || rawMode === 'preview' ? rawMode : 'split'
+  const wideMode: ViewMode = rawMode === 'edit' || rawMode === 'preview' ? rawMode : 'split'
+  const mode = phone ? phoneMode : wideMode
   const [conflict, setConflict] = useState<{ content: string; etag: string } | null>(null)
   const [statusMenu, setStatusMenu] = useState(false)
   const [moveMenu, setMoveMenu] = useState(false)
@@ -1849,7 +2291,7 @@ function EditorPanel({
   useEffect(() => () => window.clearTimeout(copiedTimer.current), [])
   const saveTimer = useRef<number | undefined>(undefined)
   const rawRef = useRef<HTMLTextAreaElement>(null)
-  const titleRef = useRef<HTMLInputElement>(null)
+  const titleRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
   // Hash and content of the last version known to be on disk, plus the queue
   // that keeps saves from overlapping. Refs, not state: a save that starts
   // before React has re-rendered still has to see the newest hash.
@@ -1912,6 +2354,13 @@ function EditorPanel({
     titleRef.current?.focus()
     titleRef.current?.select()
   }, [focusTitle, note, onTitleFocused])
+
+  useEffect(() => {
+    if (!note || !caret.current) return
+    rawRef.current?.focus()
+    rawRef.current?.setSelectionRange(...caret.current)
+    caret.current = null
+  }, [note, caret])
 
   // Keep the open note in sync with the vault: an MCP write shows up without a
   // reload, an external delete switches to the "deleted" state. Local edits are
@@ -1998,10 +2447,16 @@ function EditorPanel({
       const { note: cur, draft: d } = liveRef.current
       if (!cur || d === savedRef.current) return
       void saveChain.current.then(() =>
-        d === savedRef.current ? undefined : api.putNote(path, d, etagRef.current).catch(() => {}),
+        d === savedRef.current
+          ? undefined
+          : api.putNote(path, d, etagRef.current).then(onSaved, (err) => {
+              if (err instanceof ConflictError) {
+                showToast('The note changed elsewhere — the last edits were not applied', 'danger')
+              }
+            }),
       )
     }
-  }, [api, path])
+  }, [api, path, onSaved, showToast])
 
   // Reports whether the content reached the vault — callers that follow a save
   // with another write (the title rename) must not act on a failed one.
@@ -2072,9 +2527,13 @@ function EditorPanel({
     [save, onSavingChange],
   )
 
+  // The field the caret was last put in. Until then it stands at 0, in front of
+  // the frontmatter, where a toolbar button would break it.
+  const placed = useRef<HTMLTextAreaElement | null>(null)
   const applyFormat = (kind: FormatKind) => {
     const el = rawRef.current
     if (!el) return
+    if (placed.current !== el) el.setSelectionRange(el.value.length, el.value.length)
     const next = formatSelection(el, kind)
     if (next) {
       setDraft(next.value)
@@ -2176,6 +2635,23 @@ function EditorPanel({
     })
   }
 
+  // One line that scrolls, or on a phone a textarea, so that a long title wraps.
+  const titleProps = {
+    className: 'ws-editor__title-input',
+    'aria-label': 'Note title',
+    value: titleDraft,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setTitleDraft(e.target.value.replace(/\s*\n\s*/g, ' ')),
+    onBlur: commitTitle,
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        e.currentTarget.blur()
+      }
+    },
+    spellCheck: false,
+  }
+
   // Typing `# Heading` straight into the body is as common as using the title
   // field, and it must name the file just the same — on leaving the pane, so a
   // half-typed heading never becomes the filename.
@@ -2222,27 +2698,30 @@ function EditorPanel({
       {loading && <div className="ws-editor__loadbar" />}
       <div className="ws-editor__header">
         <div className="ws-editor__title-row">
-          <input
-            ref={titleRef}
-            className="ws-editor__title-input"
-            value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={commitTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                ;(e.target as HTMLInputElement).blur()
-              }
-            }}
-            spellCheck={false}
-          />
+          {phone ? (
+            <textarea
+              ref={(el) => {
+                titleRef.current = el
+              }}
+              rows={1}
+              enterKeyHint="done"
+              {...titleProps}
+            />
+          ) : (
+            <input
+              ref={(el) => {
+                titleRef.current = el
+              }}
+              {...titleProps}
+            />
+          )}
           <div className="ws-editor__actions">
             <div id="tourModes" className="ws-segmented ws-editor__modes">
-              {(['edit', 'split', 'preview'] as const).map((m) => (
+              {(phone ? PHONE_MODES : MODES).map((m) => (
                 <button
                   key={m}
                   className={`ws-segmented__item${mode === m ? ' ws-segmented__item--active' : ''}`}
-                  onClick={() => setMode(m)}
+                  onClick={() => (phone && m !== 'split' ? onPhoneMode(m) : setMode(m))}
                 >
                   {m[0].toUpperCase() + m.slice(1)}
                 </button>
@@ -2312,8 +2791,20 @@ function EditorPanel({
                 {st.label}
                 <span className="ws-status-chip__caret">▾</span>
               </button>
+              {statusMenu && phone && (
+                <>
+                  <BackCloses onClose={() => setStatusMenu(false)} />
+                  <div className="ws-popover-scrim" onClick={() => setStatusMenu(false)} />
+                </>
+              )}
               {statusMenu && (
                 <div className="ws-menu ws-status-menu">
+                  {phone && (
+                    <div className="ws-sheet-head">
+                      <div className="ws-menu__label">Status</div>
+                      <SheetClose onClose={() => setStatusMenu(false)} />
+                    </div>
+                  )}
                   {STATUS_ORDER.map((k) => (
                     <div
                       key={k}
@@ -2328,12 +2819,12 @@ function EditorPanel({
               )}
             </span>
           )}
-          {(note.tags ?? []).map((t) => (
+          {(tags ?? note.tags ?? []).map((t) => (
             <span key={t} className="ws-meta-tag">
               #{t}
             </span>
           ))}
-          <span style={{ flex: 1 }} />
+          <span className="ws-editor__meta-spacer" style={{ flex: 1 }} />
           <span className="ws-move-wrap">
             <button
               className="ws-move-btn"
@@ -2345,6 +2836,7 @@ function EditorPanel({
               <Icon name="move" size={14} />
               Move to…
             </button>
+            {moveMenu && phone && <div className="ws-popover-scrim" />}
             {moveMenu && (
               <MovePopover
                 path={path}
@@ -2392,6 +2884,9 @@ function EditorPanel({
             className={`ws-editor__raw vscroll${showPreview ? '' : ' ws-editor__raw--full'}`}
             value={draft}
             onChange={(e) => onEdit(e.target.value)}
+            onFocus={(e) => {
+              placed.current = e.currentTarget
+            }}
             onBlur={nameFromBody}
             spellCheck={false}
           />
@@ -2400,7 +2895,11 @@ function EditorPanel({
           <div className="ws-editor__preview vscroll">
             <MarkdownView
               body={draftBody}
-              onWikilink={(target) => navigate(`/wl/${encodeURIComponent(target)}`)}
+              onWikilink={(target) =>
+                navigate(`/wl/${encodeURIComponent(target)}`, {
+                  state: { back: { pathname, search } },
+                })
+              }
               onToggleCheckbox={toggleCheckbox}
             />
           </div>
@@ -2409,6 +2908,7 @@ function EditorPanel({
 
       {confirmDelete && (
         <div className="ws-overlay ws-overlay--center" onClick={() => setConfirmDelete(false)}>
+          <BackCloses onClose={() => setConfirmDelete(false)} />
           <div className="v-modal" style={{ width: 420 }} onClick={(e) => e.stopPropagation()}>
             <div className="v-modal__title">Delete this note?</div>
             <div className="v-modal__body">
@@ -2435,6 +2935,13 @@ function EditorPanel({
 
       {conflict && (
         <div className="ws-overlay ws-overlay--center">
+          {/* Back returns to the text undecided; the next save asks again. */}
+          <BackCloses
+            onClose={() => {
+              setConflict(null)
+              showToast('Not saved, the note changed on disk', 'danger')
+            }}
+          />
           <div className="v-modal" style={{ width: 440 }}>
             <div className="v-modal__title">Note changed on disk</div>
             <div className="v-modal__body">
@@ -2534,7 +3041,7 @@ function SharePopover({
       },
       () => {
         inputRef.current?.select()
-        showToast('Copy failed — the link is selected, press ⌘C', 'danger')
+        showToast(`Copy failed — the link is selected${isPhone() ? '' : ', press ⌘C'}`, 'danger')
       },
     )
   }
@@ -2570,12 +3077,13 @@ function SharePopover({
 
   return (
     <>
+      <BackCloses onClose={onClose} />
       <div className="ws-popover-scrim" onClick={onClose} />
       <div className="ws-share-pop" onClick={(e) => e.stopPropagation()}>
         <div className="ws-share-pop__head">
           <span className="ws-share-pop__title">Share this note</span>
-          <span className="ws-share-pop__esc" onClick={onClose}>
-            esc
+          <span className="ws-share-pop__esc" role="button" aria-label="Close" onClick={onClose}>
+            <EscMark />
           </span>
         </div>
 
@@ -2665,6 +3173,7 @@ function SharesDrawer({
   }
   return (
     <div className="ws-drawer-scrim" onClick={onClose}>
+      <BackCloses onClose={onClose} />
       <div className="ws-drawer vscroll" onClick={(e) => e.stopPropagation()}>
         <div className="ws-drawer__head">
           <div className="ws-drawer__head-row">
@@ -2674,8 +3183,8 @@ function SharesDrawer({
                 Notes readable by anyone holding the link, without signing in.
               </div>
             </div>
-            <button className="ws-drawer__esc" onClick={onClose}>
-              esc
+            <button className="ws-drawer__esc" aria-label="Close" onClick={onClose}>
+              <EscMark />
             </button>
           </div>
           <div className="ws-conn__stats">
@@ -2746,6 +3255,21 @@ function SharesDrawer({
 
 // ---------------------------------------------------------------- move popover
 
+/** A folder path on one line. When it does not fit, the parents are cut and
+ * the folder's own name stays readable; the tooltip has the whole path. */
+function DirPath({ dir }: { dir: string }) {
+  const parents = parentDirs(dir).map(basename).join(' / ')
+  return (
+    <span className="ws-dirpath" title={dir}>
+      {parents && <span className="ws-dirpath__parents">{parents}</span>}
+      <span className="ws-dirpath__leaf">
+        {parents && ' / '}
+        {basename(dir)}
+      </span>
+    </span>
+  )
+}
+
 function MovePopover({
   path,
   allDirs,
@@ -2771,7 +3295,11 @@ function MovePopover({
   }, [onClose])
   return (
     <div className="ws-menu ws-move-menu" ref={ref}>
-      <div className="ws-menu__label">Rename file</div>
+      <BackCloses onClose={onClose} />
+      <div className="ws-sheet-head">
+        <div className="ws-menu__label">Rename file</div>
+        <SheetClose onClose={onClose} />
+      </div>
       <input
         className="ws-move-menu__input"
         value={name}
@@ -2783,6 +3311,8 @@ function MovePopover({
           }
         }}
         spellCheck={false}
+        autoCapitalize="none"
+        enterKeyHint="done"
       />
       <div className="ws-menu__label">Move to folder</div>
       <div className="ws-move-menu__list vscroll">
@@ -2793,7 +3323,7 @@ function MovePopover({
             onClick={() => onMove(dir)}
           >
             <Icon name="folder" size={13} />
-            {dir.split('/').join(' / ')}
+            <DirPath dir={dir} />
             <span style={{ flex: 1 }} />
             {dir === currentDir && <span className="ws-menu__check">✓</span>}
           </div>
@@ -2969,6 +3499,7 @@ function HelpModal({
   onStartTour: () => void
   showToast: (text: string, tone?: 'ok' | 'danger') => void
 }) {
+  const phone = usePhone()
   const cliCmd = `claude mcp add --transport http vellum ${endpoint}`
   const copy = (text: string, label: string) => {
     void navigator.clipboard?.writeText(text).then(
@@ -2995,14 +3526,17 @@ function HelpModal({
   ]
   return (
     <div className="ws-overlay ws-overlay--center" onClick={onClose}>
+      <BackCloses onClose={onClose} />
       <div className="ws-help vscroll" onClick={(e) => e.stopPropagation()}>
         <div className="ws-help__head">
           <div>
             <div className="ws-help__title">Help</div>
-            <div className="ws-help__sub">Markdown syntax and keyboard shortcuts.</div>
+            <div className="ws-help__sub">
+              {phone ? 'Markdown syntax and connecting a client.' : 'Markdown syntax and keyboard shortcuts.'}
+            </div>
           </div>
-          <button className="ws-help__esc" onClick={onClose}>
-            esc
+          <button className="ws-help__esc" aria-label="Close" onClick={onClose}>
+            <EscMark />
           </button>
         </div>
         <div className="ws-help__body">
@@ -3022,18 +3556,20 @@ function HelpModal({
               </div>
             </div>
             <div>
-              <div className="ws-help__label">Shortcuts</div>
-              <div className="ws-help__rows">
-                {keys.map(([k, desc]) => (
-                  <div key={k} className="ws-help__row">
-                    <span className="ws-help__kbd">{k}</span>
-                    <span className="ws-help__desc">{desc}</span>
+              {!phone && (
+                <>
+                  <div className="ws-help__label">Shortcuts</div>
+                  <div className="ws-help__rows" style={{ marginBottom: 24 }}>
+                    {keys.map(([k, desc]) => (
+                      <div key={k} className="ws-help__row">
+                        <span className="ws-help__kbd">{k}</span>
+                        <span className="ws-help__desc">{desc}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-              <div className="ws-help__label" style={{ marginTop: 24 }}>
-                Note types
-              </div>
+                </>
+              )}
+              <div className="ws-help__label">Note types</div>
               <div className="ws-help__rows">
                 <div className="ws-help__row">
                   <span className="ws-note-row__dot" style={{ background: 'var(--status-inprogress)' }} />
@@ -3077,18 +3613,23 @@ function HelpModal({
 // ---------------------------------------------------------------- onboarding tour
 
 function TourOverlay({
+  steps,
   step,
   rootRef,
   onPrev,
   onNext,
   onSkip,
 }: {
+  steps: TourStep[]
   step: number
   rootRef: React.RefObject<HTMLDivElement | null>
   onPrev: () => void
   onNext: () => void
   onSkip: () => void
 }) {
+  const s = steps[step]
+  const phone = usePhone()
+  const tipRef = useRef<HTMLDivElement>(null)
   const [rect, setRect] = useState<{
     top: number
     left: number
@@ -3096,18 +3637,21 @@ function TourOverlay({
     height: number
     cw: number
     ch: number
+    /** Height of the tip with the text of this step. */
+    tip: number
   } | null>(null)
 
   useEffect(() => {
+    const root = rootRef.current
     const measure = () => {
-      const s = TOUR[step]
-      const root = rootRef.current
       const el = document.getElementById(s.id)
       if (!root || !el) {
         setRect(null)
         return
       }
       const cr = root.getBoundingClientRect()
+      // On its side a phone has room for the tip only below the top of a pane.
+      if (phone) el.scrollIntoView({ block: cr.height < 500 ? 'start' : 'nearest' })
       const r = el.getBoundingClientRect()
       setRect({
         top: r.top - cr.top,
@@ -3116,15 +3660,20 @@ function TourOverlay({
         height: r.height,
         cw: cr.width,
         ch: cr.height,
+        tip: tipRef.current?.offsetHeight ?? 0,
       })
     }
     const id = requestAnimationFrame(measure)
     window.addEventListener('resize', measure)
+    // The note a step points into may still be loading.
+    const added = new MutationObserver(measure)
+    if (root) added.observe(root, { childList: true, subtree: true })
     return () => {
       cancelAnimationFrame(id)
       window.removeEventListener('resize', measure)
+      added.disconnect()
     }
-  }, [step, rootRef])
+  }, [s, phone, rootRef])
 
   // arrow keys walk the tour: → next / done, ← back, Esc skips
   useEffect(() => {
@@ -3144,7 +3693,6 @@ function TourOverlay({
     return () => window.removeEventListener('keydown', onKey)
   }, [onNext, onPrev, onSkip])
 
-  const s = TOUR[step]
   const W = 286
   let spotlight: React.CSSProperties = { display: 'none' }
   let tip: React.CSSProperties
@@ -3169,7 +3717,7 @@ function TourOverlay({
       l = rect.left
     }
     l = Math.max(14, Math.min(l, rect.cw - W - 14))
-    t = Math.max(14, Math.min(t, rect.ch - 200))
+    t = Math.max(14, Math.min(t, rect.ch - rect.tip - 14))
     tip = { top: t, left: l, width: W }
   } else {
     tip = { top: '50%', left: '50%', transform: 'translate(-50%,-50%)', width: W }
@@ -3177,11 +3725,12 @@ function TourOverlay({
 
   return (
     <div className="ws-tour">
+      <BackCloses onClose={onSkip} />
       <div className="ws-tour__spotlight" style={spotlight} />
-      <div className="ws-tour__tip" style={tip}>
+      <div className="ws-tour__tip" style={tip} ref={tipRef}>
         <div className="ws-tour__index">
           <span>
-            {step + 1} / {TOUR.length}
+            {step + 1} / {steps.length}
           </span>
           <span className="ws-tour__keys">← → keys</span>
         </div>
@@ -3198,7 +3747,7 @@ function TourOverlay({
             </button>
           )}
           <button className="ws-tour__next" onClick={onNext}>
-            {step === TOUR.length - 1 ? 'Done' : 'Next'}
+            {step === steps.length - 1 ? 'Done' : 'Next'}
           </button>
         </div>
       </div>
@@ -3217,6 +3766,7 @@ function PaletteOverlay({
   onClose: () => void
   onOpen: (path: string) => void
 }) {
+  const phone = usePhone()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
   const [selected, setSelected] = useState(0)
@@ -3271,13 +3821,22 @@ function PaletteOverlay({
 
   return (
     <div className="ws-overlay" onClick={onClose}>
+      <BackCloses onClose={onClose} />
       <div onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
-        <CommandPalette query={query} onQueryChange={setQuery}>
+        <CommandPalette
+          query={query}
+          onQueryChange={setQuery}
+          onClose={onClose}
+          placeholder={phone ? 'Search notes or #tag' : undefined}
+        >
           {searching && results.length === 0 && (
             <div className="ws-palette__searching">
               <span className="ws-spinner" />
               Searching…
             </div>
+          )}
+          {phone && !searching && results.length === 0 && query.trim() !== '' && (
+            <div className="ws-palette__searching">No notes match.</div>
           )}
           {results.map((r, i) => (
             <PaletteItem
@@ -3324,6 +3883,7 @@ function ConnectionsDrawer({
   const conns = data?.connections ?? []
   return (
     <div className="ws-drawer-scrim" onClick={onClose}>
+      <BackCloses onClose={onClose} />
       <div className="ws-drawer vscroll" onClick={(e) => e.stopPropagation()}>
         <div className="ws-drawer__head">
           <div className="ws-drawer__head-row">
@@ -3331,8 +3891,8 @@ function ConnectionsDrawer({
               <div className="ws-drawer__title">MCP connections</div>
               <div className="ws-drawer__sub">Live sessions held in the server’s memory.</div>
             </div>
-            <button className="ws-drawer__esc" onClick={onClose}>
-              esc
+            <button className="ws-drawer__esc" aria-label="Close" onClick={onClose}>
+              <EscMark />
             </button>
           </div>
           <div className="ws-conn__endpoint">
@@ -3437,12 +3997,14 @@ function NotificationsPopover({
 }) {
   return (
     <div className="ws-notif-scrim" onClick={onClose}>
+      <BackCloses onClose={onClose} />
       <div className="ws-notif" onClick={(e) => e.stopPropagation()}>
         <div className="ws-notif__head">
           <span className="ws-notif__title">Notifications</span>
           <span className="ws-notif__markall" onClick={onMarkAllRead}>
             Mark all read
           </span>
+          <SheetClose onClose={onClose} />
         </div>
         <div className="ws-notif__list vscroll">
           {items.map((n) => (
@@ -3596,6 +4158,7 @@ function ActivityDrawer({
   ]
   return (
     <div className="ws-drawer-scrim" onClick={onClose}>
+      <BackCloses onClose={onClose} />
       <div className="ws-drawer ws-drawer--wide vscroll" onClick={(e) => e.stopPropagation()}>
         <div className="ws-drawer__head">
           <div className="ws-drawer__head-row">
@@ -3603,8 +4166,8 @@ function ActivityDrawer({
               <div className="ws-drawer__title">Activity &amp; errors</div>
               <div className="ws-drawer__sub">Curator, client calls and anything that broke in MCP.</div>
             </div>
-            <button className="ws-drawer__esc" onClick={onClose}>
-              esc
+            <button className="ws-drawer__esc" aria-label="Close" onClick={onClose}>
+              <EscMark />
             </button>
           </div>
           <div className="ws-curator">

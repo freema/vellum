@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -93,6 +96,132 @@ func TestFolderDelete(t *testing.T) {
 	_, lb := doReq(t, http.MethodGet, srv.URL+"/api/folders", "", nil)
 	if strings.Contains(string(lb), "projects/gone") {
 		t.Errorf("deleted folder still listed: %s", lb)
+	}
+}
+
+// Folders below the first level (issue #16): list, create, move a note in
+// and delete, all at depth, and with a folder made outside vellum.
+func TestNestedFolders(t *testing.T) {
+	v, err := vault.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix := vault.NewIndex(v)
+	if err := ix.Build(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewRouter("test", Options{API: &API{
+		Vault: v, Index: ix, Searcher: vault.NewScanSearcher(v, ix), Structure: vault.DefaultStructure(),
+	}}))
+	t.Cleanup(srv.Close)
+
+	folders := func() []string {
+		t.Helper()
+		_, body := doReq(t, http.MethodGet, srv.URL+"/api/folders", "", nil)
+		var got struct {
+			Folders []string `json:"folders"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Folders
+	}
+	want := func(step string, dirs ...string) {
+		t.Helper()
+		if got := folders(); !reflect.DeepEqual(got, dirs) {
+			t.Fatalf("%s: folders = %v, want %v", step, got, dirs)
+		}
+	}
+	do := func(method, path, body string, status int) []byte {
+		t.Helper()
+		resp, b := doReq(t, method, srv.URL+path, body, nil)
+		if resp.StatusCode != status {
+			t.Fatalf("%s %s %s = %d %s, want %d", method, path, body, resp.StatusCode, b, status)
+		}
+		return b
+	}
+
+	do(http.MethodPost, "/api/folders", `{"path":"projects/app/docs/api"}`, http.StatusOK)
+	if err := os.MkdirAll(filepath.Join(v.Root(), "areas", "home", "garden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want("created", "areas", "areas/home", "areas/home/garden",
+		"projects", "projects/app", "projects/app/docs", "projects/app/docs/api")
+
+	do(http.MethodPut, "/api/notes/inbox/n.md", "# N", http.StatusOK)
+	do(http.MethodPost, "/api/notes/move", `{"from":"inbox/n.md","to":"projects/app/docs/api/n.md"}`, http.StatusOK)
+	if b := do(http.MethodGet, "/api/notes?dir=projects/app/docs&recursive=true", "", http.StatusOK); !strings.Contains(string(b), `"projects/app/docs/api/n.md"`) {
+		t.Errorf("moved note not listed under its parent folder: %s", b)
+	}
+
+	for _, bad := range []string{"projects/app/docs/.hidden", "projects/app/../../../out"} {
+		do(http.MethodPost, "/api/folders", `{"path":"`+bad+`"}`, http.StatusBadRequest)
+		do(http.MethodPost, "/api/notes/move",
+			`{"from":"projects/app/docs/api/n.md","to":"`+bad+`/n.md"}`, http.StatusBadRequest)
+	}
+
+	if b := do(http.MethodDelete, "/api/folders/projects/app/docs", "", http.StatusOK); !strings.Contains(string(b), `"notes":1`) {
+		t.Errorf("delete payload = %s, want 1 note", b)
+	}
+	want("deleted", "areas", "areas/home", "areas/home/garden", "inbox", "projects", "projects/app")
+	if b := do(http.MethodGet, "/api/notes?recursive=true", "", http.StatusOK); strings.Contains(string(b), "n.md") {
+		t.Errorf("note of a deleted folder still listed: %s", b)
+	}
+}
+
+// Folder and move requests that name one path and mean another are refused,
+// and nothing changes on disk. The slashes are escaped because that is how
+// ".." gets past the router's own path cleaning.
+func TestFolderPathsRefused(t *testing.T) {
+	v, err := vault.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"zz/sub", "etc", ".probe/inner", "zz/.git"} {
+		if err := os.MkdirAll(filepath.Join(v.Root(), filepath.FromSlash(d)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.Write("zz/keep/n.md", "# N", vault.WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ix := vault.NewIndex(v)
+	if err := ix.Build(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewRouter("test", Options{API: &API{
+		Vault: v, Index: ix, Searcher: vault.NewScanSearcher(v, ix), Structure: vault.DefaultStructure(),
+	}}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodDelete, "/api/folders/zz%2Fsub%2F..", ""},
+		{http.MethodDelete, "/api/folders/zz%2Fsub%2F%2E%2E", ""},
+		{http.MethodDelete, "/api/folders/zz%2F..%2Fzz", ""},
+		{http.MethodDelete, "/api/folders/%2Fetc", ""},
+		{http.MethodDelete, "/api/folders/.probe", ""},
+		{http.MethodDelete, "/api/folders/.probe/inner", ""},
+		{http.MethodDelete, "/api/folders/zz/.git", ""},
+		{http.MethodPost, "/api/folders", `{"path":"zz/sub/.."}`},
+		{http.MethodPost, "/api/folders", `{"path":"zz/sub/../new"}`},
+		{http.MethodPost, "/api/folders", `{"path":"/etc/vq"}`},
+		{http.MethodPost, "/api/notes/move", `{"from":"zz/keep/n.md","to":"zz/sub/../x.md"}`},
+		{http.MethodPost, "/api/notes/move", `{"from":"zz/sub/../keep/n.md","to":"zz/x.md"}`},
+		{http.MethodPost, "/api/notes/move", `{"from":"zz/keep/n.md","to":"/zz/x.md"}`},
+	} {
+		if resp, body := doReq(t, tc.method, srv.URL+tc.path, tc.body, nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s %s %s = %d %s, want 400", tc.method, tc.path, tc.body, resp.StatusCode, body)
+		}
+	}
+	for _, p := range []string{"zz/keep/n.md", "zz/sub", "zz/.git", "etc", ".probe/inner"} {
+		if _, err := os.Stat(filepath.Join(v.Root(), filepath.FromSlash(p))); err != nil {
+			t.Errorf("%s is gone: %v", p, err)
+		}
+	}
+	for _, p := range []string{"zz/new", "zz/x.md", "etc/vq"} {
+		if _, err := os.Stat(filepath.Join(v.Root(), filepath.FromSlash(p))); !os.IsNotExist(err) {
+			t.Errorf("%s was created: %v", p, err)
+		}
 	}
 }
 

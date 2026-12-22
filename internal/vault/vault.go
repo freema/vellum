@@ -123,21 +123,46 @@ func (v *Vault) checkNotHidden(rel, phys string) error {
 	return nil
 }
 
+// checkLiteral refuses a path with a ".." segment, even one that stays inside
+// the vault. Other operations resolve it, but a folder create or delete and a
+// move must act on the path as written: resolved, a delete of "a/b/.." would
+// remove all of a.
+func checkLiteral(rel string) error {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == ".." {
+			return fmt.Errorf("%w: .. is not allowed in %s", ErrInvalidPath, rel)
+		}
+	}
+	return nil
+}
+
+// resolveDirTarget validates the folder a create or a delete acts on and
+// returns its absolute form. On top of the generic path rules the path has to
+// be literal (checkLiteral) and visible: a folder under a dot segment,
+// lexically or through a symlinked ancestor, is not part of the vault, so
+// vellum neither makes one (the scan would skip it) nor removes one (.git,
+// .vellum). A trailing slash is fine, a leading one makes the path absolute.
+func (v *Vault) resolveDirTarget(dir string) (string, error) {
+	if err := checkLiteral(dir); err != nil {
+		return "", err
+	}
+	abs, phys, err := v.resolvePhysical(strings.TrimRight(dir, "/"))
+	if err != nil {
+		return "", err
+	}
+	if err := v.checkNotHidden(dir, phys); err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
 // resolveDir validates a vault-relative directory path ("" means the root)
 // and returns its absolute form. The directory does not have to exist.
 func (v *Vault) resolveDir(rel string) (string, error) {
-	abs, _, err := v.resolveDirPhysical(rel)
-	return abs, err
-}
-
-// resolveDirPhysical is resolveDir plus the physical landing path, so a
-// directory create can apply the same symlink-aware hidden-path guard as a
-// note write without a second ancestor walk.
-func (v *Vault) resolveDirPhysical(rel string) (abs, phys string, err error) {
 	if rel == "" || rel == "." {
-		return v.root, v.root, nil
+		return v.root, nil
 	}
-	return v.resolvePhysical(rel)
+	return v.resolve(rel)
 }
 
 // resolveNote validates a vault-relative note path: markdown extension

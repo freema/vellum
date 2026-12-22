@@ -32,6 +32,7 @@ export type IconName =
   | 'check'
   | 'download'
   | 'eye'
+  | 'more'
 
 const paths: Record<IconName, ReactElement> = {
   search: (
@@ -186,6 +187,13 @@ const paths: Record<IconName, ReactElement> = {
     <>
       <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
       <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="12" cy="5" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="12" cy="19" r="1" />
     </>
   ),
 }

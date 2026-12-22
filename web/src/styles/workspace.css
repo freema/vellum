@@ -159,9 +159,22 @@
   background: var(--bg-active-child);
   font-weight: 500;
 }
-.ws-tree__caret { color: var(--ink-faint); font-size: 12px; width: 10px; }
-.ws-tree__glyph { color: var(--ink-faint); }
-.ws-tree__name { flex: 1; }
+.ws-tree__child--active .ws-tree__glyph { color: var(--accent); }
+.ws-tree__caret { color: var(--ink-faint); font-size: 12px; width: 10px; flex: none; }
+/* Expands and collapses a folder; the hit area is larger than the arrow. */
+.ws-tree__toggle {
+  position: relative;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: inherit;
+  cursor: pointer;
+}
+.ws-tree__toggle::after { content: ''; position: absolute; inset: -8px -5px; }
+.ws-tree__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-tree__count, .ws-tree__frac, .ws-tree__badge { flex: none; }
 .ws-tree__count { font-family: var(--font-mono); font-size: 11px; color: var(--ink-faint); }
 .ws-tree__frac { font-family: var(--font-mono); font-size: 11px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .ws-tree__frac b { font-weight: 500; color: var(--ink-faint); }
@@ -286,10 +299,21 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-bottom: 12px;
 }
-.ws-list__crumb { font-family: var(--font-serif); font-size: 17px; font-weight: 500; }
+/* A deep path wraps rather than being cut: it is the one place that always
+   spells out the selected folder. */
+.ws-list__crumb {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 21px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .ws-list__add {
+  flex: none;
   font-family: inherit;
   font-size: 15px;
   color: var(--ink-muted);
@@ -470,9 +494,25 @@
   font-size: 11px;
   color: var(--ink-muted);
 }
-.ws-statusbar__dir { color: var(--ink-faint); }
-.ws-statusbar__file { color: var(--accent); }
-.ws-statusbar__spacer { flex: 1; }
+.ws-statusbar > span { white-space: nowrap; flex: none; }
+.ws-statusbar > .ws-statusbar__path { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.ws-statusbar__slash { color: var(--ink-faint); }
+/* A long path gives up its folders first and the file name last. */
+.ws-statusbar .ws-statusbar__dir {
+  color: var(--ink-faint);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-statusbar__file {
+  color: var(--accent);
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-statusbar > .ws-statusbar__spacer { flex: 1; }
 .ws-statusbar__sep { color: var(--line-hover); }
 .ws-statusbar__saved { color: var(--status-done); }
 .ws-statusbar__dirty { color: var(--status-inprogress); }
@@ -782,14 +822,22 @@
 }
 .ws-tree__head .ws-tree__label { padding: 0; }
 .ws-tree__total { font-family: var(--font-mono); font-size: 10px; color: var(--line-hover); }
-.ws-tree__glyph { display: inline-flex; align-items: center; }
+.ws-tree__glyph { display: inline-flex; align-items: center; flex: none; color: var(--ink-faint); }
+/* Indent of a nested folder: 14px per level, with a depth line for each, and
+   the caret in the last step. */
 .ws-tree__rail {
-  width: 15px;
+  width: calc(14px * var(--level) + 1px);
   flex: none;
   align-self: stretch;
-  border-left: 1px solid var(--line-soft);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   margin-left: 6px;
+  color: var(--ink-faint);
+  background: repeating-linear-gradient(to right, var(--line-soft) 0 1px, transparent 1px 14px)
+    left / calc(14px * var(--level)) 100% no-repeat;
 }
+.ws-tree__rail .ws-tree__toggle { width: 14px; text-align: center; }
 .ws-tree__row--drop {
   background: var(--accent-soft);
   outline: 1px dashed var(--accent);
@@ -907,7 +955,12 @@
   padding: 6px 10px 8px;
 }
 .ws-menu__check { color: var(--accent); font-size: 12px; }
-.ws-move-menu { top: calc(100% + 6px); right: 0; min-width: 220px; }
+.ws-move-menu { top: calc(100% + 6px); right: 0; width: max-content; min-width: 220px; max-width: 340px; }
+.ws-dirpath { display: flex; min-width: 0; white-space: pre; }
+.ws-dirpath__parents, .ws-dirpath__leaf { overflow: hidden; text-overflow: ellipsis; }
+.ws-dirpath__parents { min-width: 0; }
+.ws-dirpath__leaf { flex: none; max-width: 100%; }
+.ws-move-menu .ws-menu__item > svg { flex: none; }
 .ws-move-menu__input {
   width: calc(100% - 12px);
   margin: 0 6px 4px;
@@ -1649,13 +1702,16 @@
 }
 .ws-tree__add:disabled { opacity: 0.5; cursor: default; }
 /* Folder ⋯ menu (design: Vellum-Workspace.dc.html) — replaces the old inline
-   × so deleting a folder is a deliberate two-step action. */
+   × so deleting a folder is a deliberate two-step action. Until it shows it
+   takes no width (the margin cancels the row's gap), which leaves that room to
+   the names of nested folders. */
 .ws-tree__kebab {
   opacity: 0;
   flex: none;
-  width: 22px;
+  width: 0;
   height: 22px;
-  margin-right: 2px;
+  margin-left: -8px;
+  overflow: hidden;
   border-radius: 5px;
   display: inline-flex;
   align-items: center;
@@ -1666,10 +1722,18 @@
   cursor: pointer;
   transition: opacity 0.12s ease;
 }
-.ws-tree__row:hover .ws-tree__kebab { opacity: 1; }
-.ws-tree__kebab:hover { background: var(--line-rail); color: var(--ink-muted); }
+.ws-tree__row:hover .ws-tree__kebab,
 .ws-tree__kebab--open {
   opacity: 1;
+  width: 22px;
+  margin: 0 2px 0 0;
+}
+/* Touch has no hover to reveal it, so there it always shows. */
+@media (hover: none), (pointer: coarse) {
+  .ws-tree__kebab { opacity: 1; width: 22px; margin: 0 2px 0 0; }
+}
+.ws-tree__kebab:hover { background: var(--line-rail); color: var(--ink-muted); }
+.ws-tree__kebab--open {
   background: var(--line-rail);
   color: var(--ink-muted);
 }

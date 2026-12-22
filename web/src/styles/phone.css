@@ -1,0 +1,662 @@
+/* The workspace on narrow screens.
+   761–1080px  the three columns shrink, the editor keeps at least 360px
+   up to 760px one pane at a time: Folders, Notes, Note (class on .ws)
+   The phone width is repeated in lib/usePhone.ts. Loaded after the other
+   sheets, so it wins without extra specificity. */
+
+/* 100dvh follows the browser's address bar and, with interactive-widget in
+   the viewport meta, the on-screen keyboard. The insets are 0 on anything
+   without a notch or a gesture bar. */
+.ws {
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+.connect-page,
+.sh-page { min-height: 100dvh; }
+.sh-page {
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+}
+
+/* The part of the top bar that folds into the phone's ⋯ menu; elsewhere its
+   buttons are plain items of the bar. */
+.ws-topbar__menu { display: contents; }
+
+/* Only the phone shows these. */
+.ws-topbar__back,
+.ws-topbar__title,
+.ws-topbar__new,
+.ws-topbar__more,
+.ws-topbar__label,
+.ws-tree__all,
+.ws-list__tags { display: none; }
+
+/* ============================================================ tablet */
+
+@media (min-width: 761px) and (max-width: 1080px) {
+  .ws-tree { width: clamp(168px, 168px + (100vw - 761px) * 0.163, 220px); }
+  .ws-list { width: clamp(232px, 232px + (100vw - 761px) * 0.295, 326px); }
+
+  .ws-topbar { gap: 12px; }
+  .ws-topbar__search { flex: 0 1 340px; min-width: 120px; }
+  .ws-topbar__search-placeholder { white-space: nowrap; overflow: hidden; }
+  .ws-topbar__tags { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .ws-conn-pill__label,
+  .ws-star__label { display: none; }
+
+  /* The title gets a line of its own above the modes and the actions. */
+  .ws-editor__header { padding: 20px 22px 16px; }
+  .ws-editor__title-row { flex-wrap: wrap; gap: 12px; }
+  .ws-editor__title-input { flex: 1 0 100%; }
+  .ws-editor__actions { flex: 1; }
+  .ws-editor__modes { margin-right: auto; }
+  .ws-toolbar { padding: 7px 14px; flex-wrap: wrap; }
+  .ws-editor__raw,
+  .ws-editor__preview { padding: 22px; }
+
+  /* Under the whole row: under its button it could reach out of the pane. */
+  .ws-editor__meta { position: relative; }
+  .ws-move-wrap { position: static; }
+  .ws-move-menu { max-width: 100%; }
+}
+
+/* The error rows of Activity share their class names with the full-page errors,
+   which centre the text and cut a long message at both sides. */
+@media (max-width: 1080px) {
+  .ws-activity__timeline .ws-err { display: block; flex: none; padding: 0; text-align: left; }
+  .ws-activity__timeline .ws-err__msg { overflow-wrap: anywhere; }
+  .ws-activity__timeline .ws-err__body { max-width: none; margin: 0; padding: 0 0 16px; }
+  .ws-activity__timeline .ws-err__label { margin: 0 0 7px; letter-spacing: 0.06em; color: var(--ink-faint); }
+  .ws-activity__timeline .ws-err__actions { margin-top: 0; justify-content: flex-start; }
+  /* Over the panel that the message is about. */
+  .ws-toast { z-index: 55; }
+}
+
+/* The folder names need the room; the total is also in the status bar. Side by
+   side, the halves of Split would be about 180px wide. */
+@media (min-width: 761px) and (max-width: 900px) {
+  .ws-tree { padding-inline: 6px; }
+  .ws-tree__row { gap: 6px; padding-left: 8px; }
+  .ws-tree__kebab { margin-right: 0; }
+  .ws-tree__total { display: none; }
+
+  .ws-editor__body { flex-direction: column; }
+  .ws-editor__raw { border-right: none; }
+  .ws-editor__raw + .ws-editor__preview { border-top: 1px solid var(--line); }
+}
+
+/* A large phone on its side, or a small tablet with the keyboard up: under the
+   header there would be no height left for the text. The note scrolls as one
+   page and only the toolbar stays. */
+@media (min-width: 761px) and (max-width: 1080px) and (max-height: 500px) {
+  .ws-editor { overflow: hidden auto; }
+  .ws-editor > * { flex: none; }
+  .ws-toolbar { position: sticky; top: 0; z-index: 3; }
+  .ws-editor__body { min-height: 100%; }
+  .ws-editor__raw { field-sizing: content; }
+  .ws-editor__preview { overflow: visible; }
+
+  .ws-overlay:has(.v-palette) { padding-top: 16px; }
+  .v-palette,
+  .ws-err--card { max-height: calc(100dvh - 32px); overflow-y: auto; }
+  .ws-err--card { justify-content: flex-start; padding-block: 24px; }
+}
+
+/* ============================================================ phone */
+
+@media (max-width: 760px) {
+  /* ---- one pane at a time ---- */
+  .ws-tree,
+  .ws-list,
+  .ws-editor { display: none; width: 100%; border-right: none; }
+  .ws--folders .ws-tree { display: block; }
+  .ws--notes .ws-list,
+  .ws--note .ws-editor { display: flex; }
+
+  /* Below 16px, browsers zoom into a field when it gets focus. */
+  .ws input,
+  .ws textarea,
+  .connect2__input { font-size: 16px; }
+
+  /* ---- top bar ---- */
+  .ws-topbar { gap: 8px; padding: 0 8px; }
+  .ws-topbar__brand,
+  .ws-topbar__divider,
+  .ws-topbar__tags,
+  .ws-topbar__spacer { display: none; }
+  .ws--folders .ws-topbar__brand { display: flex; flex: 1; padding-left: 8px; }
+  .ws-topbar__back {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 1 auto;
+    min-width: 40px;
+    max-width: 38%;
+    height: 40px;
+    padding: 0 4px 0 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .ws-topbar__back svg { flex: none; transform: rotate(180deg); }
+  .ws-topbar__back span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-topbar__title {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-serif);
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 24px;
+    padding-top: 4px; /* the serif sits higher than the label next to it */
+  }
+  .ws--folders .ws-topbar__title { display: none; }
+  .ws-icon-btn { width: 40px; height: 40px; }
+  .ws-topbar__new,
+  .ws-topbar__more { display: inline-flex; }
+  .ws-topbar__more .ws-notif-btn__dot { top: 7px; right: 9px; }
+  /* While its menu is open it is the × of it, above the dimmed page. */
+  .ws-topbar__more[aria-expanded='true'] { z-index: 20; background: var(--bg-panel); color: var(--ink-muted); }
+  .ws-topbar__search {
+    width: 40px;
+    height: 40px;
+    flex: none;
+    justify-content: center;
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--ink-muted);
+  }
+  .ws-topbar__search-icon { color: inherit; width: 19px; height: 19px; }
+  .ws-topbar__search-placeholder,
+  .ws-topbar__kbd { display: none; }
+
+  /* ---- the ⋯ menu ---- */
+  .ws-topbar__menu { display: none; }
+  .ws-topbar__menu--open {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: fixed;
+    z-index: 20;
+    top: calc(56px + env(safe-area-inset-top));
+    right: calc(8px + env(safe-area-inset-right));
+    width: 248px;
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    padding: 8px;
+    background: var(--bg-panel);
+    border: 1px solid var(--line-input);
+    border-radius: var(--radius-auth);
+    box-shadow: var(--shadow-popover);
+  }
+  .ws-topbar__menu > :is(button, a) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 12px;
+    width: 100%;
+    height: 40px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--ink);
+    font-size: 15px;
+  }
+  .ws-topbar__menu > :is(button, a) > svg { width: 16px; height: 16px; flex: none; color: var(--ink-muted); }
+  .ws-topbar__menu .ws-conn-pill__dot { margin: 0 4px; }
+  .ws-topbar__label { display: block; flex: 1; text-align: left; }
+  .ws-conn-pill__label,
+  .ws-star__label { display: none; }
+  .ws-topbar__menu :is(.ws-notif-btn__dot, .ws-shares-btn__badge, .ws-activity-btn__badge) {
+    position: static;
+    border: none;
+  }
+  .ws-star { order: 1; }
+  .ws-topbar__version { order: 2; padding: 2px 10px 4px; }
+  .ws-topbar__version::before { content: 'vellum '; }
+
+  /* ---- folders ---- */
+  .ws-tree { padding: 8px 8px 24px; }
+  .ws-tree__head { padding: 4px 0 8px 10px; }
+  .ws-tree__head-right { gap: 8px; }
+  .ws-tree__total { font-size: 11px; color: var(--ink-faint); }
+  .ws-tree__add { width: 40px; height: 40px; }
+  .ws-tree__add svg { width: 18px; height: 18px; }
+  .ws-tree__all { display: flex; }
+  .ws-tree__row { min-height: 40px; margin-bottom: 8px; padding: 0; font-size: 15.5px; }
+  .ws-tree__child { font-size: 15px; }
+  .ws-tree__caret { width: 40px; }
+  /* 16px per level, then the column every caret is in. */
+  .ws-tree__rail {
+    width: calc(40px + 16px * var(--level));
+    margin: -4px 0; /* the lines go on through the space between rows */
+    background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 16px)
+      20px 0 / calc(16px * var(--level)) 100% no-repeat;
+  }
+  .ws-tree__toggle,
+  .ws-tree__rail .ws-tree__toggle { width: 40px; height: 40px; font-size: 24px; line-height: 40px; }
+  .ws-tree__toggle::after { content: none; }
+  .ws-tree__glyph svg { width: 17px; height: 17px; }
+  .ws-tree__count,
+  .ws-tree__frac,
+  .ws-tree__badge { font-size: 12px; }
+  .ws-tree__all .ws-tree__count { margin-right: 48px; }
+  .ws-tree__kebab,
+  .ws-tree__row:hover .ws-tree__kebab,
+  .ws-tree__kebab--open {
+    order: 1;
+    opacity: 1;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    font-size: 18px;
+  }
+  .ws-tree__newfolder { padding: 4px 8px 8px; }
+  .ws-tree__newfolder-input { height: 40px; }
+  .ws-tree__label { font-size: 11px; }
+
+  .ws-tags__head { min-height: 40px; padding: 0 0 4px 10px; }
+  .ws-tags__total { font-size: 11px; }
+  .ws-tags__search { padding: 0 0 0 10px; }
+  .ws-tags__search input { height: 40px; }
+  .ws-tags__search-icon { font-size: 15px; }
+  .ws-tags__search-clear { width: 40px; line-height: 40px; text-align: center; font-size: 18px; }
+  .ws-tree__cloud { gap: 8px; }
+  .ws-tree__cloud--all { max-height: none; }
+  .ws-tag-pill { min-width: 40px; height: 40px; padding: 0 12px; font-size: 13px; }
+  .ws-tag-pill__count { font-size: 11px; color: var(--ink-faint); }
+  .ws-tags__more { padding: 0 10px; line-height: 40px; font-size: 13px; }
+
+  /* ---- notes ---- */
+  .ws-list__header { padding: 8px 16px 12px; }
+  .ws-list__add,
+  .ws-list__crumb-row--top { display: none; }
+  .ws-list__crumb-row { margin: 4px 0 0; }
+  .ws-list__crumb { font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--ink-muted); }
+  .ws-type-toggle { gap: 20px; margin-bottom: 8px; font-size: 13px; }
+  .ws-type-toggle__item { min-width: 40px; height: 40px; padding: 0; }
+  .ws-type-toggle__item:not(.ws-type-toggle__item--active) { border-bottom: 1.5px solid transparent; }
+  .ws-segmented { gap: 8px; }
+  .ws-segmented__item { min-width: 40px; height: 40px; padding: 0; font-size: 13.5px; }
+  .ws-list__tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .ws-active-tag { height: 40px; padding: 0 0 0 12px; gap: 0; font-size: 13px; overflow-wrap: anywhere; }
+  .ws-active-tag > span { width: 40px; flex: none; line-height: 40px; text-align: center; font-size: 18px; }
+  .ws-note-row { min-height: 56px; }
+  .ws-note-row__title { font-size: 17px; overflow-wrap: anywhere; }
+  .ws-note-row__snippet { font-size: 14px; overflow-wrap: anywhere; }
+  .ws-note-row__meta { flex-wrap: wrap; }
+  .ws-note-row__tag,
+  .ws-note-row__age { font-size: 11.5px; }
+
+  /* ---- note ----
+     The pane scrolls as one page: the title and the meta row move away, the
+     Edit / Preview row and the toolbar stay. */
+  .ws-editor { overflow: hidden auto; overscroll-behavior: contain; }
+  .ws-editor > * { flex: none; }
+  .ws-editor__header,
+  .ws-editor__title-row { display: contents; }
+  .ws-editor .ws-editor__title-input {
+    order: 1;
+    flex: none;
+    margin: 10px 16px 0;
+    padding: 5px 0;
+    font-size: 25px;
+    line-height: 1.2;
+    resize: none;
+    field-sizing: content;
+    overflow-wrap: anywhere;
+  }
+  .ws-editor__meta { order: 2; gap: 8px; margin: 8px 16px 4px; }
+  .ws-editor__meta-spacer { display: none; }
+  .ws-type-badge,
+  .ws-meta-tag,
+  .ws-editor__modified { font-size: 12px; }
+  .ws-status-chip,
+  .ws-move-btn { min-height: 40px; padding: 0 12px; font-size: 14px; }
+  .ws-editor__actions {
+    order: 3;
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    padding: 8px 16px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .ws-editor__modes { margin-right: auto; }
+  .ws-editor__modes .ws-segmented__item { padding: 0 14px; }
+  .ws-toolbar {
+    order: 4;
+    position: sticky;
+    top: 63px;
+    z-index: 3;
+    gap: 10px; /* cuts a button in half at the edge: there is more to scroll to */
+    padding: 4px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ws-toolbar::-webkit-scrollbar { display: none; }
+  .ws-toolbar__btn { flex: none; width: 44px; height: 40px; font-size: 15px; }
+  .ws-toolbar__btn svg { width: 18px; height: 18px; }
+  .ws-toolbar__count { flex: none; padding: 0 4px; font-size: 11.5px; color: var(--ink-faint); }
+  .ws-editor .ws-editor__body { order: 5; flex: 1 0 auto; min-height: 45dvh; }
+  .ws-editor .ws-editor__raw {
+    margin-top: 4px;
+    padding: 12px 16px 16px;
+    line-height: 1.6;
+    border-right: none;
+    field-sizing: content; /* grows with the text; without support it scrolls inside */
+  }
+  .ws-editor__preview { padding: 18px 16px 32px; overflow: visible; }
+  .v-markdown { overflow-wrap: anywhere; }
+  .v-markdown :is(p, ul, ol),
+  .v-markdown li.task-list-item { font-size: 16px; }
+  .v-markdown img { max-width: 100%; height: auto; }
+  .v-markdown table { display: block; overflow-x: auto; overflow-wrap: normal; }
+  /* The box hangs beside the text, so a list inside the item goes under it. */
+  .v-markdown li.task-list-item { display: block; position: relative; padding: 4px 0 4px 30px; line-height: 1.6; }
+  .v-markdown li.task-list-item :is(ul, ol) { margin: 0; }
+  .v-markdown .v-checkbox { position: absolute; top: 9px; left: 0; }
+  .ws-editor__preview .v-markdown li.task-list-item { padding-block: 11px; }
+  .ws-editor__preview .v-markdown .v-checkbox { top: 14px; width: 20px; height: 20px; }
+  .ws-editor__preview .v-checkbox::after { content: ''; position: absolute; inset: -11.5px; }
+
+  /* ---- status bar: path and save state of the open note ---- */
+  .ws-statusbar { display: none; padding: 0 16px; }
+  .ws--note .ws-statusbar { display: flex; }
+  .ws-statusbar__extra { display: none; }
+
+  /* A swipe down on anything that is open must not reload the page. */
+  :root:has(.ws-topbar__menu--open, .ws-overlay, .ws-drawer, .ws-tour, .ws-popover-scrim, .ws-folder-menu, .ws-notif) {
+    overscroll-behavior: none;
+  }
+
+  /* ---- menus as sheets at the bottom, in reach of the thumb ---- */
+  .ws-popover-scrim,
+  .ws-folder-menu-backdrop,
+  .ws-notif-scrim { background: var(--overlay-scrim); }
+  .ws-status-menu,
+  .ws-move-menu,
+  .ws-share-pop,
+  .ws-folder-menu,
+  .ws-notif {
+    position: fixed;
+    top: auto;
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-auth);
+    padding: 8px;
+    animation: none;
+    anchor-name: --sheet;
+  }
+  /* The row with the name and × stays when the sheet scrolls. */
+  .ws-sheet-head,
+  .ws-share-pop__head { position: sticky; top: 0; z-index: 1; background: var(--bg-panel); }
+  .ws-sheet-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; }
+  .ws-sheet-head > :first-child,
+  .ws-notif__title { flex: 1; min-width: 0; }
+  .ws-menu__item,
+  .ws-folder-menu__item { min-height: 40px; font-size: 15px; }
+  .ws-menu__item + .ws-menu__item,
+  .ws-folder-menu__item + .ws-folder-menu__item { margin-top: 8px; }
+  .ws-menu__label,
+  .ws-folder-menu__label { font-size: 11px; }
+  .ws-status-chip__caret { font-size: 13px; }
+  .ws-move-menu__input { height: 44px; margin-bottom: 8px; }
+  .ws-move-menu__list { max-height: 45dvh; overscroll-behavior: contain; }
+
+  .ws-share-pop { padding: 8px 16px 16px; }
+  .ws-share-pop__head { margin: 0 -8px 8px 0; }
+  .ws-share-pop__title { font-size: 17px; }
+  .ws-share-pop__body { font-size: 14px; }
+  .ws-share-pop__ttl,
+  .ws-share-pop__linkrow { gap: 8px; }
+  .ws-share-pop__ttl-item,
+  .ws-share-pop__copy,
+  .ws-share-pop__link { min-height: 40px; font-size: 13.5px; }
+  .ws-share-pop__stats,
+  .ws-share-pop__manage,
+  .ws-share-pop__revoke { font-size: 13px; }
+  .ws-share-pop__stats a,
+  .ws-share-pop__manage,
+  .ws-share-pop__revoke { min-height: 40px; padding: 0 10px; display: inline-flex; align-items: center; }
+  .ws-share-pop__stats a { margin-right: -10px; }
+  .ws-share-pop__manage { margin-left: -10px; }
+
+  .ws-notif { display: flex; flex-direction: column; padding: 0; }
+  .ws-notif__head { gap: 8px; padding: 6px 7px 6px 16px; }
+  .ws-notif__markall { line-height: 40px; font-size: 13.5px; }
+  .ws-notif__list { min-height: 0; max-height: 60dvh; overscroll-behavior: contain; }
+  .ws-notif__row { padding-bottom: 14px; }
+  .ws-notif__row-title { font-size: 14px; }
+  .ws-notif__row-sub { font-size: 13px; }
+  .ws-notif__x { width: 40px; line-height: 40px; margin: 0 -12px -8px 0; text-align: center; font-size: 18px; }
+  .ws-notif__foot { min-height: 44px; font-size: 13.5px; }
+
+  /* ---- search, help and the panels from the ⋯ menu fill the screen ----
+     The row with the title and the close button stays at the top, everything
+     under it scrolls as one page. */
+  .ws-overlay { padding-top: 0; }
+  .v-palette,
+  .ws-help,
+  .ws-drawer,
+  .ws-drawer--wide {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: auto;
+    height: auto;
+    max-height: none;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .v-palette__header,
+  .ws-help__head,
+  .ws-drawer__head-row {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    align-items: center;
+    gap: 8px;
+    min-height: 56px;
+    padding: calc(8px + env(safe-area-inset-top)) 6px 8px 16px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .v-palette__esc,
+  .ws-help__esc,
+  .ws-drawer__esc,
+  .ws-share-pop__esc,
+  .ws-sheet-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid transparent;
+    background: none;
+    color: var(--ink-muted);
+    cursor: pointer;
+  }
+
+  .v-palette__icon { font-size: 22px; }
+  .v-palette__query { min-width: 0; height: 40px; }
+  .v-palette__item { min-height: 48px; }
+  .v-palette__item-title-row { flex-wrap: wrap; }
+  .v-palette__item-title { font-size: 16.5px; }
+  .v-palette__item-path { font-size: 11.5px; }
+  .v-palette__item-snippet { font-size: 13.5px; overflow-wrap: anywhere; }
+  .v-palette__footer { display: none; } /* keyboard hints */
+  .ws-palette__searching { font-size: 14px; }
+
+  .ws-help__title { font-size: 20px; line-height: 24px; }
+  .ws-help__sub { margin-top: 2px; }
+  .ws-help__body { padding: 16px 16px 24px; }
+  .ws-help__tour { min-height: 44px; font-size: 15px; }
+  .ws-help__grid { grid-template-columns: 1fr; gap: 24px; }
+  .ws-help__desc { font-size: 14px; }
+  .ws-help__connect-line { font-size: 14px; }
+  .ws-help__connect-note { font-size: 13px; }
+
+  .ws-drawer__head { display: contents; }
+  .ws-drawer__head-row { background: var(--bg); }
+  .ws-drawer__head > :not(.ws-drawer__head-row) { margin-inline: 16px; }
+  .ws-drawer__title { font-size: 20px; line-height: 24px; }
+  .ws-drawer__sub { margin-top: 2px; }
+  .ws-drawer__body {
+    margin-top: 16px;
+    padding: 16px 16px 24px;
+    overflow: visible;
+    border-top: 1px solid var(--line);
+  }
+  .ws-drawer__empty-sub { font-size: 13.5px; }
+  .ws-conn-card__meta,
+  .ws-conn-card__foot,
+  .ws-curator__meta,
+  .ws-share-card__foot { flex-wrap: wrap; }
+  .ws-conn-card__meta,
+  .ws-curator__meta { gap: 4px 10px; }
+  .ws-conn-card__foot > * { white-space: nowrap; }
+  .ws-conn-card__foot > :last-child { margin-left: auto; }
+  .ws-conn-card__revoke { line-height: 40px; padding: 0 10px; font-size: 13.5px; }
+  .ws-activity__timeline { padding-top: 4px; }
+  .ws-err__msg { font-size: 13px; }
+  .ws-activity__line { font-size: 14px; overflow-wrap: anywhere; }
+  .ws-activity__detail { font-size: 13px; overflow-wrap: anywhere; }
+  .ws-activity__search { padding: 0 0 0 11px; }
+  .ws-activity__search-input { height: 40px; }
+  .ws-activity__search-clear { width: 40px; line-height: 40px; text-align: center; font-size: 18px; }
+  .ws-share-card__title { padding: 13px 0; margin: -13px 0; }
+  .ws-share-card__path { overflow-wrap: anywhere; }
+  .ws-share-card__url { min-height: 40px; }
+
+  /* An address or a command scrolls sideways in its box, next to its button. */
+  .ws-conn__endpoint-url,
+  .ws-help__endpoint-url,
+  .ws-help__cli-code,
+  .connect2__endpoint-url { overflow-x: auto; text-overflow: clip; scrollbar-width: none; }
+  .ws-help__endpoint,
+  .connect2__endpoint { flex-wrap: wrap; row-gap: 2px; }
+  .ws-help__endpoint-label,
+  .connect2__endpoint-label { flex: 0 0 100%; }
+
+  /* ---- buttons and dialogs ---- */
+  .v-btn,
+  .v-modal__cancel,
+  .v-modal__confirm,
+  .ws-help__copy,
+  .ws-curator__run,
+  .ws-err__export,
+  .ws-err__fix { min-height: 40px; font-size: 14px; }
+  .v-modal { max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 20px; }
+  .v-modal__body { font-size: 14.5px; }
+  .v-modal__actions { flex-wrap: wrap; }
+  .v-modal__actions > button { flex: 1 1 auto; }
+  .v-modal__cancel { border-color: var(--line-input); }
+  .ws-key { display: none; }
+
+  /* ---- tour ----
+     It shows panes that are not open, so nothing under it can be touched. */
+  .ws-tour { pointer-events: auto; overflow: hidden; }
+  .ws-tour__keys { display: none; }
+  .ws-tour__index { font-size: 12px; }
+  .ws-tour__body { font-size: 14.5px; margin-bottom: 12px; }
+  .ws-tour__skip { min-width: 40px; line-height: 40px; font-size: 14px; }
+  .ws-tour__back,
+  .ws-tour__next { min-height: 40px; font-size: 14px; }
+
+  /* ---- error states ---- */
+  .ws-err { padding: 32px 20px; }
+  .ws-err__body { padding: 0; }
+  .ws-err__actions { justify-content: center; }
+  .ws-err--card { justify-content: flex-start; width: calc(100% - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; }
+
+  /* ---- sign-in ---- */
+  .connect-page {
+    padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+      calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+  .connect2__head { flex-wrap: wrap; padding: 20px; }
+  .connect2__head > div:has(.connect2__title) { flex: 1 1 60%; }
+  .connect2__spacer { display: none; }
+  .connect2__signin,
+  .connect2__guide { padding: 24px 20px; }
+  .connect2__sub,
+  .connect2__signin-sub,
+  .connect2__label,
+  .connect2__step-desc,
+  .connect2__note { font-size: 13px; }
+  .connect2__star,
+  .connect2__connect,
+  .connect2__copy,
+  .connect2__tab { min-height: 40px; }
+  .connect2__input-row { padding: 0 13px; }
+  .connect2__input { height: 44px; }
+  .connect2__show { padding: 0 12px; margin-right: -12px; line-height: 40px; font-size: 13.5px; }
+  .connect2__error { margin: 0 0 12px; font-size: 13px; }
+  .connect2__signin-foot { margin-top: 20px; font-size: 12.5px; }
+  .connect2__tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .connect2__tab { display: flex; align-items: center; justify-content: center; padding: 0; }
+  .connect2__code-head { gap: 8px; }
+
+  /* ---- share page ---- */
+  .sh-page {
+    padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right))
+      calc(24px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+  .sh-topbar { gap: 8px; padding: 8px 0 8px 4px; }
+  .sh-btn { min-height: 40px; font-size: 13.5px; }
+  .sh-icon-btn { width: 40px; height: 40px; }
+  .sh-sheet { padding: 24px 18px 32px; border-radius: var(--radius-auth); }
+  .sh-sheet__title { font-size: 27px; overflow-wrap: anywhere; }
+  .sh-sheet__label,
+  .sh-tag { font-size: 11.5px; }
+  .sh-sheet__meta { font-size: 13px; }
+  .sh-foot { flex-direction: column; gap: 0; font-size: 12.5px; }
+  .sh-foot a { line-height: 40px; }
+  .sh-fail { padding: 48px 20px 52px; }
+
+  /* ---- toast ----
+     Low on the screen, away from the top bar and Edit / Preview; over a sheet
+     that has its buttons there. */
+  .ws-toast {
+    position: fixed;
+    bottom: calc(44px + env(safe-area-inset-bottom));
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    pointer-events: none;
+  }
+  @supports (bottom: anchor(--sheet top)) {
+    .ws:has(.ws-status-menu, .ws-move-menu, .ws-share-pop, .ws-folder-menu, .ws-notif) .ws-toast {
+      bottom: calc(anchor(--sheet top) + 12px);
+    }
+  }
+}
+
+/* With the keyboard up, or on its side, a phone has room for one row above
+   the text; the toolbar is the one needed while typing. */
+@media (max-width: 760px) and (max-height: 500px) {
+  .ws-editor__actions:has(~ .ws-toolbar),
+  .ws-editor__header:has(~ .ws-toolbar) .ws-editor__actions { position: static; }
+  .ws-toolbar { top: 0; }
+  .ws-move-menu { max-height: calc(100dvh - 16px); }
+}

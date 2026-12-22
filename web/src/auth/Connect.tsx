@@ -145,6 +145,8 @@ export default function Connect({ api, onConnected }: { api: ApiClient; onConnec
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
                 autoFocus
+                autoCapitalize="none"
+                spellCheck={false}
                 placeholder="paste your secret"
               />
               <span className="connect2__show" onClick={() => setShow(!show)}>
@@ -160,7 +162,7 @@ export default function Connect({ api, onConnected }: { api: ApiClient; onConnec
 
             <div className="connect2__signin-spacer" />
             <div className="connect2__signin-foot">
-              No secret yet? An MCP client authorizes itself over OAuth — start on the right.
+              No secret yet? An MCP client authorizes itself over OAuth — see “Connect a client”.
             </div>
           </form>
 

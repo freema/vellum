@@ -143,17 +143,8 @@ func (v *Vault) walkNotes(absDir string, recursive bool, fn func(rel, abs string
 // CreateDir creates a directory (and any parents) inside the vault. An
 // existing directory is a no-op; a file already at the path is an error.
 func (v *Vault) CreateDir(dir string) error {
-	dir = strings.Trim(dir, "/")
-	if dir == "" {
-		return fmt.Errorf("%w: empty directory", ErrInvalidPath)
-	}
-	abs, phys, err := v.resolveDirPhysical(dir)
+	abs, err := v.resolveDirTarget(dir)
 	if err != nil {
-		return err
-	}
-	// Same guard as note writes: a folder must not land under a dot segment,
-	// lexically or through a symlinked ancestor, or the vault scan skips it.
-	if err := v.checkNotHidden(dir, phys); err != nil {
 		return err
 	}
 	if fi, err := os.Stat(abs); err == nil {
@@ -166,14 +157,10 @@ func (v *Vault) CreateDir(dir string) error {
 }
 
 // DeleteDir removes a directory and everything under it (notes included).
-// It refuses to touch the vault root. Callers are expected to confirm with the
-// user first — this is a recursive, irreversible delete.
+// It refuses to touch the vault root and dot folders. Callers are expected to
+// confirm with the user first — this is a recursive, irreversible delete.
 func (v *Vault) DeleteDir(dir string) error {
-	dir = strings.Trim(dir, "/")
-	if dir == "" {
-		return fmt.Errorf("%w: empty directory", ErrInvalidPath)
-	}
-	abs, err := v.resolveDir(dir)
+	abs, err := v.resolveDirTarget(dir)
 	if err != nil {
 		return err
 	}
@@ -195,11 +182,16 @@ func (v *Vault) DeleteDir(dir string) error {
 
 // ListDirs returns every subdirectory of the vault (vault-relative,
 // forward-slash), dotfiles excluded. Empty directories are included so the
-// SPA tree can show folders that do not hold any notes yet.
+// SPA tree can show folders that do not hold any notes yet. A folder that
+// cannot be read, or disappears during the walk, does not fail the listing:
+// the tree would lose every other empty folder with it.
 func (v *Vault) ListDirs() ([]string, error) {
 	var dirs []string
 	err := filepath.WalkDir(v.root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path != v.root {
+				return nil
+			}
 			return err
 		}
 		if !d.IsDir() {
@@ -490,8 +482,13 @@ func (v *Vault) Delete(path string) error {
 }
 
 // Move renames a note. The target must not exist; parent directories are
-// created as needed.
+// created as needed. Neither path may contain a ".." segment.
 func (v *Vault) Move(from, to string) error {
+	for _, p := range []string{from, to} {
+		if err := checkLiteral(p); err != nil {
+			return err
+		}
+	}
 	absFrom, err := v.resolveNote(from)
 	if err != nil {
 		return err

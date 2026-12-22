@@ -114,6 +114,12 @@ var errorPageTmpl = template.Must(template.New("error").Parse(`<!doctype html>
     padding:10px 18px; margin-top:28px; text-decoration:none;
   }
   a.btn:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
+  @media (max-width: 760px) {
+    body { min-height:100dvh; padding:12px; }
+    .card { padding:48px 20px 52px; }
+    h1 { font-size:27px; }
+    a.btn { padding:12px 20px; font-size:14px; }
+  }
 </style>
 </head>
 <body>

@@ -148,6 +148,27 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
   .deny:hover { background: #EEE7DC; }
   .approve { flex: 1; font-size: 13.5px; font-weight: 500; color: #FFFFFF; background: #8B6F47; border: 1px solid #8B6F47; border-radius: 7px; padding: 10px 0; }
   .approve:hover { background: #7A6039; border-color: #7A6039; }
+  /* On a phone the secret field is focused far below the fold, past the tool
+     list, and the page would open there: who is asking and where access goes
+     would be out of sight. So the list goes last. */
+  @media (max-width: 760px) {
+    body { padding: 12px; }
+    .card { display: flex; flex-direction: column; width: 100%; max-width: 520px; }
+    .header { padding: 20px 18px 18px; }
+    .marks { margin-bottom: 14px; }
+    .signed, .dest-label, .tools-sub, .tool-desc { font-size: 13px; }
+    .dest { margin-top: 14px; }
+    .dest-warn, .dest-note, .owner-label, .owner-sub, .owner-error { font-size: 12.5px; }
+    .owner { padding: 18px 18px 14px; }
+    .owner-field { padding: 0 13px; }
+    .owner-input { height: 44px; font-size: 16px; }
+    .scopes { flex-wrap: wrap; padding: 4px 18px 16px; }
+    .tools + .scopes { padding-top: 16px; }
+    .actions { padding: 14px 18px; border-bottom: 1px solid #EDE6DB; }
+    .deny, .approve { min-height: 44px; font-size: 14px; }
+    .tools { order: 1; padding: 20px 18px 10px; }
+    .tool-row { flex-wrap: wrap; gap: 4px 9px; }
+  }
 </style>
 </head>
 <body>

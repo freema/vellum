@@ -23,8 +23,19 @@ func TestFixtureVault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if ix.Len() != 7 {
-		t.Errorf("fixture notes = %d, want 7", ix.Len())
+	if ix.Len() != 8 {
+		t.Errorf("fixture notes = %d, want 8", ix.Len())
+	}
+
+	// Nested folders (issue #16): docs only holds other folders, docs/api
+	// has a note, docs/drafts is empty (its .gitkeep is hidden).
+	dirs, err := v.ListDirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"archive", "inbox", "projects", "projects/demo", "projects/demo/docs",
+		"projects/demo/docs/api", "projects/demo/docs/drafts"}; !reflect.DeepEqual(dirs, want) {
+		t.Errorf("fixture folders = %v, want %v", dirs, want)
 	}
 
 	// Tasks in all three states.

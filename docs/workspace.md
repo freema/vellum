@@ -8,7 +8,7 @@ locally, how saving and vault synchronization work. Source:
 
 | Route | Meaning |
 | --- | --- |
-| `/` | Workspace with no note open |
+| `/` | Workspace with no note open; on a phone the folders, or with any filter below the list |
 | `/n/<vault path>` | Note open in the editor — deep-linkable and refresh-safe |
 | `/wl/<target>` | Wikilink resolver: finds the target note, redirects to `/n/…` |
 | `/s/<token>` | Public share reader — resolved **before** the auth gate and outside the workspace router, since the visitor has no session ([sharing.md](sharing.md)) |
@@ -21,7 +21,7 @@ and a filtered view can be bookmarked or shared:
 
 | Param | Values | Effect |
 | --- | --- | --- |
-| `dir` | vault directory path | Tree selection; narrows the list to that folder |
+| `dir` | vault directory path, any depth | Tree selection; narrows the list to that folder and its subfolders |
 | `tags` | comma-separated tag names | Tag AND-filter; active pills pin to the top of the tag cloud |
 | `type` | `task` \| `knowledge` | Type toggle (absent = all) |
 | `status` | `backlog` \| `in-progress` \| `done` | Status segmented control (absent = all) |
@@ -31,7 +31,8 @@ Example: `/n/projects/x/plan.md?dir=projects/x&tags=health,go&type=task`.
 Semantics worth knowing:
 
 - Filter changes **replace** the history entry — the Back button steps
-  between notes, never through filter clicks.
+  between notes, never through filter clicks. On a phone it also steps
+  through the panes, see [Narrow screens](#narrow-screens).
 - Opening, moving, renaming or deleting a note **preserves** the query
   string (`goto()` in `Workspace.tsx`).
 - Deleting the selected folder removes its `dir` param in the same
@@ -39,21 +40,90 @@ Semantics worth knowing:
 - Unknown values are ignored (fall back to "all"), so a stale bookmark
   never breaks the view.
 
+## Narrow screens
+
+One set of components for every width; the rules are in
+`web/src/styles/phone.css`, `usePhone()` (`web/src/lib/usePhone.ts`) covers
+the few places where behaviour differs. Only the width decides, never the
+user agent.
+
+| Width | Layout |
+| --- | --- |
+| over 1080px | Three columns at their full width |
+| 761–1080px | Tree and list shrink, the editor keeps at least 360px. Up to 900px Split is stacked |
+| up to 760px | One pane at a time: Folders → Notes → Note |
+
+On a phone the address says which pane shows, so a reload keeps it:
+
+| Address | Pane |
+| --- | --- |
+| `/` | Folders, with the tag cloud |
+| `/?dir=…`, or any other filter | Notes. An empty `dir=` is All notes |
+| `/n/…` | Note |
+
+- **Back** in the top bar and the phone's own Back button are the same step
+  in the browser history, and the label says where it leads: the folder's
+  list, Folders, or the previous note after a wikilink. Each history entry
+  carries the address before it in its state (`back`).
+- A direct link has nothing before it, so the workspace puts the note's
+  folder and Folders into the history first. Chrome skips entries added
+  without a touch on the page: Back pressed before touching anything can
+  leave the app, and the control in the top bar never does.
+- Search, Help, Connections, Activity and Public links fill the screen: the
+  row with the title and × stays at the top, the rest scrolls under it. Menus,
+  Notifications and Share are sheets at the bottom, also with × in their first
+  row (`SheetClose`). The menu of the top bar hangs under ⋯, which turns into
+  × while it is open. Confirmations stay in the middle.
+- Whatever is open closes first on Back, and the address stays
+  (`BackCloses` in `web/src/components/overlay.tsx`). It uses `CloseWatcher`;
+  Safari and Firefox do not have it, there the page steps forward again. The
+  one gap is Folders as the first page of the tab: with nothing before it in
+  the history, Back in Safari and Firefox leaves the app.
+- Back in "Note changed on disk" returns to the text undecided. The next save
+  asks again, and leaving the note without a decision drops the edits and says
+  so.
+- A tag opens All notes filtered by it. It does not combine with a folder.
+- A note opens in Preview, a new one in Edit. `vellum_editor_mode` is for the
+  wider layouts only and a phone does not change it.
+- Dragging a note onto a folder is off, **Move to…** does the same.
+- The guided tour does not start by itself, Help offers it. It has steps of
+  its own (`PHONE_TOUR`) and shows the pane each one is about without opening
+  it: the address and the history stay, and closing the tour at any step
+  returns to the pane it was started from.
+
 ## localStorage (personal preferences)
 
 | Key | Content | Notes |
 | --- | --- | --- |
 | `vellum_theme` | `"light"` / `"dark"` | First visit follows the OS `prefers-color-scheme`. An inline script in `index.html` applies it **before first paint** — no white flash for dark users. Keep that script's key in sync. |
 | `vellum_editor_mode` | `"edit"` / `"split"` / `"preview"` | Global editor view mode. The editor panel remounts per note (`key={path}`), so this also keeps the mode stable when switching notes. |
-| `vellum_projects_open` | `true`/`false` | Projects group expansion in the tree |
+| `vellum_tree_open` | array of folder paths | Expanded folders of the tree; only Projects at first |
 | `vellum_tags_expanded` | `true`/`false` | Tag cloud "Show all N" state |
-| `vellum_onboarded` | `"1"` | Onboarding tour seen |
+| `vellum_onboarded` | `"1"` | Onboarding tour seen. Not set on a phone, where the tour starts only from Help |
 
 All access goes through `usePersistedState` (`web/src/lib/`), which
 degrades to in-memory state in private mode and falls back to the
 default on a corrupted value. The auth token is **sessionStorage**, not
 localStorage — it dies with the tab, matching the server's in-memory
 tokens.
+
+## Folders
+
+The tree shows the vault's folders at any depth, including empty ones and
+ones created outside vellum. Dot folders are left out, as everywhere.
+
+- **A folder stands for everything below it.** Selecting `projects/app`
+  lists the notes of `projects/app/docs/api` too, and the number on each
+  row counts the same notes the list would show (`matching/total` while a
+  tag filter is on).
+- The caret expands and collapses, a click on the row selects. Clicking
+  the selected folder again goes up to its parent.
+- The tree expands down to a folder when it gets selected, when the open
+  note is in it (on load too), and when a note is opened from search.
+  Otherwise the tree stays as you left it: a re-scan, or going through the
+  notes of one folder, does not reopen a branch you collapsed.
+- ＋ in the tree header creates a folder inside the selected one; `a/b`
+  creates both levels.
 
 ## Creating and naming notes
 
