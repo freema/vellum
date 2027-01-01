@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The **connected** count in the workspace's top bar stayed at 0 until the
+  Connections drawer was opened, whatever was connected. It is now read on
+  load, every 30 seconds and when the tab regains focus, and the open
+  drawer refreshes every 5 seconds.
+
 ## [1.16.1] — 2027-01-01
 
 ### Fixed

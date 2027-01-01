@@ -552,16 +552,32 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
   }, [])
 
   // ---- top-bar panels ----
-  const openConnections = useCallback(() => {
-    setConnOpen(true)
+  const loadLive = useCallback(() => {
     api.connections().then(setConnData).catch(() => {})
     api.agents().then(setAgentsData).catch(() => {})
   }, [api])
-  // The claim TTL decides whether "claimed by" in the list still holds; it
-  // comes with the agents overview and does not change while the server runs.
+  const openConnections = useCallback(() => {
+    setConnOpen(true)
+    loadLive()
+  }, [loadLive])
+  // Who is connected changes behind the SPA's back, like the vault does: the
+  // count in the top bar used to stay at 0 until the drawer was first opened.
+  // Re-read every 30 s and on focus, and every 5 s while the drawer is open.
+  // (The agents overview also carries the claim TTL the task labels need.)
   useEffect(() => {
-    api.agents().then(setAgentsData).catch(() => {})
-  }, [api])
+    loadLive()
+    const id = window.setInterval(
+      () => {
+        if (!document.hidden) loadLive()
+      },
+      connOpen ? 5_000 : 30_000,
+    )
+    window.addEventListener('focus', loadLive)
+    return () => {
+      window.clearInterval(id)
+      window.removeEventListener('focus', loadLive)
+    }
+  }, [loadLive, connOpen])
   const claimTtl = agentsData?.claimTtlSeconds ?? 3600
   const loadActivity = useCallback(
     (f: 'all' | 'mcp' | 'curator' | 'errors') => {
