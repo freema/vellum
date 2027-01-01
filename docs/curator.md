@@ -3,6 +3,8 @@
 The curator finds what needs tidying in the vault. It is off by default;
 `VELLUM_CURATOR=on` turns it on.
 
+![The curator report with a fix on each finding](img/curator.png)
+
 It reads and reports. **It never changes a note on its own**: there is no
 timer behind it that edits, moves or deletes anything. A change happens
 when the owner clicks a fix in the workspace, or when an agent acts on the

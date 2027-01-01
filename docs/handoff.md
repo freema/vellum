@@ -244,6 +244,8 @@ session, as the instructions above tell it to) or is started by `watch`.
 
 ## In the workspace
 
+  ![The agents room](img/agents-room.png)
+
 - The room has a tab per project folder the tasks live in (`#app`,
   `#inbox`), so the talk about one project reads on its own; **All** is
   everything. Nothing is set up: a task is in the room of its folder.
