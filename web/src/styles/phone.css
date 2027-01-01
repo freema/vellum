@@ -672,12 +672,15 @@
 
 /* agents room */
 @media (max-width: 760px) {
-  .ws-room { padding: 14px 14px 24px; }
-  .ws-room-msg { max-width: 96%; }
-  .ws-room-msg__bubble { font-size: 15px; }
-  .ws-room-task { min-height: 36px; }
-  .ws-room-task__title { font-size: 15px; }
-  .ws-room-roster { margin-inline: 16px; }
+  .ws-room { padding: 14px 12px 28px; }
+  .ws-room-msg { max-width: 94%; gap: 8px; }
+  .ws-room-msg__text { font-size: 15.5px; }
+  .ws-room-msg__meta { font-size: 13.5px; }
+  .ws-room-task { min-height: 42px; }
+  .ws-room-task__title { font-size: 15.5px; }
+  .ws-room-event { font-size: 13px; padding: 7px 13px; }
+  .ws-room-roster { margin: 14px 0 0; padding: 0 16px 8px; }
+  .ws-room-agent { flex-basis: 82%; }
 }
 
 /* curator report */

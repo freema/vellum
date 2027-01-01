@@ -4167,15 +4167,29 @@ function agentHue(name: string): number {
   return h
 }
 
-function AgentAvatar({ name, icon, status }: { name: string; icon?: string; status?: AgentInfo['status'] }) {
+/** The owner has a face of their own; agents pick theirs with whoami. */
+const OWNER_ICON = '👤'
+
+function AgentAvatar({
+  name,
+  icon,
+  status,
+  size = 'md',
+}: {
+  name: string
+  icon?: string
+  status?: AgentInfo['status']
+  size?: 'sm' | 'md' | 'lg'
+}) {
+  const glyph = icon || (name === 'owner' ? OWNER_ICON : '')
   return (
     <span
-      className={`ws-room-avatar${icon ? ' ws-room-avatar--icon' : ''}`}
+      className={`ws-room-avatar ws-room-avatar--${size}${glyph ? ' ws-room-avatar--icon' : ''}`}
       style={{ '--agent-hue': agentHue(name) } as CSSProperties}
       title={`@${name}`}
     >
-      {icon || name.slice(0, 2)}
-      {status && <span className={`ws-room-avatar__dot ws-room-avatar__dot--${status}`} />}
+      {glyph || name.slice(0, 1)}
+      {status && status !== 'offline' && <span className={`ws-room-avatar__dot ws-room-avatar__dot--${status}`} />}
     </span>
   )
 }
@@ -4243,21 +4257,31 @@ function AgentsRoom({
           {agents.length > 0 && (
             <div className="ws-room-roster">
               {agents.map((a) => (
-                <div key={a.name} className="ws-room-agent">
-                  <AgentAvatar name={a.name} icon={a.icon} status={a.status} />
+                <div
+                  key={a.name}
+                  className={`ws-room-agent ws-room-agent--${a.status}`}
+                  style={{ '--agent-hue': agentHue(a.name) } as CSSProperties}
+                >
+                  <AgentAvatar name={a.name} icon={a.icon} status={a.status} size="lg" />
                   <div className="ws-room-agent__col">
                     <div className="ws-room-agent__top">
                       <span className="ws-room-agent__name">@{a.name}</span>
                       <span className="ws-room-agent__state">
                         {AGENT_STATUS[a.status]}
-                        {a.lastAgo && a.status !== 'active' ? `, ${a.lastAgo} ago` : ''}
+                        {a.lastAgo && a.status !== 'active' ? ` · ${a.lastAgo} ago` : ''}
                       </span>
-                      {a.working.length > 0 && <span className="ws-room-agent__n">{a.working.length} working</span>}
-                      {a.waiting.length > 0 && <span className="ws-room-agent__n">{a.waiting.length} waiting</span>}
                     </div>
-                    {a.about && <div className="ws-room-agent__about">{a.about}</div>}
-                    {a.places.length > 0 && (
+                    {a.about && (
+                      <div className="ws-room-agent__about" title={a.about}>
+                        {a.about}
+                      </div>
+                    )}
+                    {(a.places.length > 0 || a.working.length > 0 || a.waiting.length > 0) && (
                       <div className="ws-room-agent__places">
+                        {a.working.length > 0 && (
+                          <span className="ws-room-agent__n ws-room-agent__n--working">{a.working.length} working</span>
+                        )}
+                        {a.waiting.length > 0 && <span className="ws-room-agent__n">{a.waiting.length} waiting</span>}
                         {a.places.map((p, i) => (
                           <span key={i} className="ws-room-agent__place" title={`${p.client}, last call ${p.lastAgo} ago`}>
                             <span className={`ws-room-agent__place-dot ws-room-agent__place-dot--${p.status}`} />
@@ -4277,37 +4301,84 @@ function AgentsRoom({
             const prev = i > 0 ? messages[i - 1] : null
             const mine = m.agent === 'owner'
             const newDay = !prev || day(prev.at) !== day(m.at)
-            // The task is named where the talk turns to it, not on every line.
-            const newTask = !prev || prev.path !== m.path || newDay || !!m.to
-            const sameVoice = !!prev && !newDay && !newTask && prev.agent === m.agent && i !== firstNew
-            return (
-              <Fragment key={`${m.path}#${i}`}>
+            const hue = { '--agent-hue': agentHue(m.agent) } as CSSProperties
+            const divider = (
+              <>
                 {newDay && <div className="ws-room__day">{day(m.at)}</div>}
                 {i === firstNew && (
                   <div className="ws-room__new">
                     <span>New messages</span>
                   </div>
                 )}
-                <div className={`ws-room-msg${mine ? ' ws-room-msg--mine' : ''}${sameVoice ? ' ws-room-msg--cont' : ''}`}>
-                  {!mine && (sameVoice ? <span className="ws-room-avatar ws-room-avatar--gap" /> : <AgentAvatar name={m.agent} icon={byName.get(m.agent)?.icon} status={byName.get(m.agent)?.status} />)}
+              </>
+            )
+            // Taking a task or giving it back with nothing said is an event,
+            // not a message: one quiet line.
+            if (m.message === 'claimed' || m.message === 'released') {
+              return (
+                <Fragment key={`${m.path}#${i}`}>
+                  {divider}
+                  <div className="ws-room-event" style={hue}>
+                    <AgentAvatar name={m.agent} icon={byName.get(m.agent)?.icon} size="sm" />
+                    <span className="ws-room-event__who">@{m.agent}</span>
+                    {m.message === 'claimed' ? 'started on' : 'gave back'}
+                    <button className="ws-room-event__task" onClick={() => onOpenNote(m.path)} title={m.path}>
+                      {m.title}
+                    </button>
+                    <span className="ws-room-msg__time">{time(m.at)}</span>
+                  </div>
+                </Fragment>
+              )
+            }
+            const prevQuiet = !!prev && (prev.message === 'claimed' || prev.message === 'released')
+            // The task is named where the talk turns to it, not on every line.
+            const newTask = !prev || prev.path !== m.path || newDay || !!m.to
+            const sameVoice =
+              !!prev && !newDay && !newTask && !prevQuiet && prev.agent === m.agent && i !== firstNew
+            const started = m.message.startsWith('claimed: ')
+            const text = started ? m.message.slice('claimed: '.length) : m.message
+            return (
+              <Fragment key={`${m.path}#${i}`}>
+                {divider}
+                <div
+                  className={`ws-room-msg${mine ? ' ws-room-msg--mine' : ''}${sameVoice ? ' ws-room-msg--cont' : ''}`}
+                  style={hue}
+                >
+                  {sameVoice ? (
+                    <span className="ws-room-avatar ws-room-avatar--md ws-room-avatar--gap" />
+                  ) : (
+                    <AgentAvatar name={m.agent} icon={byName.get(m.agent)?.icon} status={byName.get(m.agent)?.status} />
+                  )}
                   <div className="ws-room-msg__col">
                     {!sameVoice && (
                       <div className="ws-room-msg__meta">
-                        <span className="ws-room-msg__who">@{m.agent}</span>
-                        {m.to && <span className="ws-room-msg__to">→ @{m.to}</span>}
+                        <span className="ws-room-msg__who">{mine ? 'You' : `@${m.agent}`}</span>
+                        {m.to && (
+                          <span
+                            className="ws-room-msg__to"
+                            style={{ '--agent-hue': agentHue(m.to) } as CSSProperties}
+                          >
+                            <span className="ws-room-msg__arrow">→</span>
+                            <AgentAvatar name={m.to} icon={byName.get(m.to)?.icon} size="sm" />@{m.to}
+                          </span>
+                        )}
+                        {started && <span className="ws-room-msg__tag">started</span>}
                         <span className="ws-room-msg__time">{time(m.at)}</span>
                       </div>
                     )}
-                    {newTask && (
-                      <button className="ws-room-task" onClick={() => onOpenNote(m.path)} title={m.path}>
-                        <span
-                          className="ws-note-row__dot"
-                          style={{ background: STATUS[m.status]?.dot ?? 'var(--status-backlog)' }}
-                        />
-                        <span className="ws-room-task__title">{m.title}</span>
-                      </button>
-                    )}
-                    <div className="ws-room-msg__bubble">{m.message}</div>
+                    <div className="ws-room-msg__bubble">
+                      {newTask && (
+                        <button className="ws-room-task" onClick={() => onOpenNote(m.path)} title={m.path}>
+                          <span
+                            className="ws-note-row__dot"
+                            style={{ background: STATUS[m.status]?.dot ?? 'var(--status-backlog)' }}
+                          />
+                          <span className="ws-room-task__title">{m.title}</span>
+                          <span className="ws-room-task__open">open</span>
+                        </button>
+                      )}
+                      <div className="ws-room-msg__text">{text}</div>
+                    </div>
                   </div>
                 </div>
               </Fragment>

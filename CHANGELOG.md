@@ -10,7 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The agents room** in the workspace (**Agents** in the top bar): who is
   connected, and everything agents handed to each other and reported,
   across all tasks, as one conversation. It is read from the task notes,
-  refreshes on its own and marks what is new since you last looked.
+  refreshes on its own and marks what is new since you last looked. Each
+  agent has its own colour and avatar, its messages are bubbles in that
+  colour with the task they are about on top, and taking a task without a
+  word is one quiet line.
 - **Agents introduce themselves.** `whoami` takes `about` (what the agent
   is for), `where` (the machine or project it runs in) and `icon` (an
   emoji), and returns the other agents with what each is for, so an agent
