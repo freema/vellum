@@ -280,3 +280,45 @@ func (ix *Index) FindInboxStale(inbox string, maxAge time.Duration) []Entry {
 	sort.Slice(out, func(i, j int) bool { return out[i].ModTime < out[j].ModTime })
 	return out
 }
+
+// TagVariants groups tags that are most likely one tag written in several
+// ways: with and without a hyphen or underscore (open-source, opensource)
+// and in singular and plural (game, games). Each group has the most used
+// spelling first; groups with the most notes come first. It is a hint for
+// whoever tidies the tags, nothing is merged.
+func (ix *Index) TagVariants() [][]TagCount {
+	groups := map[string][]TagCount{}
+	for _, t := range ix.Tags() {
+		key := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(t.Tag))
+		if len(key) > 3 && strings.HasSuffix(key, "s") && !strings.HasSuffix(key, "ss") {
+			key = key[:len(key)-1]
+		}
+		groups[key] = append(groups[key], t)
+	}
+	var out [][]TagCount
+	total := func(g []TagCount) (n int) {
+		for _, t := range g {
+			n += t.Count
+		}
+		return n
+	}
+	for _, g := range groups {
+		if len(g) < 2 {
+			continue
+		}
+		sort.Slice(g, func(i, j int) bool {
+			if g[i].Count != g[j].Count {
+				return g[i].Count > g[j].Count
+			}
+			return g[i].Tag < g[j].Tag
+		})
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := total(out[i]), total(out[j]); a != b {
+			return a > b
+		}
+		return out[i][0].Tag < out[j][0].Tag
+	})
+	return out
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -168,7 +169,8 @@ func toolKind(tool string) string {
 }
 
 var kindVerb = map[string]string{
-	"read": "read", "write": "wrote", "search": "searched", "move": "moved",
+	"check": "checked",
+	"read":  "read", "write": "wrote", "search": "searched", "move": "moved",
 	"delete": "deleted", "tag": "tagged", "link": "linked",
 	"organize": "organized", "archive": "archived", "summary": "summarized",
 	"share": "shared", "unshare": "stopped sharing",
@@ -346,6 +348,7 @@ func (a *API) handleActivity(w http.ResponseWriter, r *http.Request) {
 			"changes":  a.Activity.CuratorChangesSince(24 * time.Hour),
 			"watching": a.Index.Len(),
 			"lastRun":  lastRun,
+			"report":   a.curatorReportOrNil(),
 		},
 		"events":     out,
 		"errorCount": errorCount,
@@ -420,31 +423,109 @@ func (a *API) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"notifications": items, "unread": unread})
 }
 
+// curatorSample is how many notes, folders or tags a report names per
+// finding; the count is always the whole number.
+const curatorSample = 8
+
+type curatorNote struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
+
+type curatorFinding struct {
+	Count  int           `json:"count"`
+	Sample []curatorNote `json:"sample"`
+}
+
+// curatorReport is what the curator found in the vault: what could use a
+// tag, a link, a folder or a description, and how tidy the tags are. It is
+// read from the index; nothing in the vault changes.
+type curatorReport struct {
+	Notes              int            `json:"notes"`
+	Untagged           curatorFinding `json:"untagged"`
+	Orphans            curatorFinding `json:"orphans"`
+	StaleInbox         curatorFinding `json:"staleInbox"`
+	UndescribedFolders curatorFinding `json:"undescribedFolders"`
+	Tags               struct {
+		Total int `json:"total"`
+		// UsedOnce are tags on a single note; Once names some of them.
+		UsedOnce int      `json:"usedOnce"`
+		Once     []string `json:"once"`
+		// Variants are groups of tags that look like one tag written in
+		// several ways, the most used spelling first.
+		Variants [][]vault.TagCount `json:"variants"`
+	} `json:"tags"`
+	// Findings is the number of things to look at, for the one-line summary.
+	Findings int `json:"findings"`
+}
+
+func (a *API) curatorReport() curatorReport {
+	finding := func(entries []vault.Entry) curatorFinding {
+		f := curatorFinding{Count: len(entries), Sample: []curatorNote{}}
+		for _, e := range entries[:min(len(entries), curatorSample)] {
+			f.Sample = append(f.Sample, curatorNote{Path: e.Path, Title: e.Title})
+		}
+		return f
+	}
+	r := curatorReport{Notes: a.Index.Len()}
+	r.Untagged = finding(a.Index.FindUntagged())
+	r.Orphans = finding(a.Index.FindOrphans())
+	r.StaleInbox = finding(a.Index.FindInboxStale(a.Structure.Inbox, 14*24*time.Hour))
+	folders := a.Index.FindUndescribedFolders(5)
+	r.UndescribedFolders = curatorFinding{Count: len(folders), Sample: []curatorNote{}}
+	for _, f := range folders[:min(len(folders), curatorSample)] {
+		r.UndescribedFolders.Sample = append(r.UndescribedFolders.Sample, curatorNote{Path: f.Path, Title: f.Dir})
+	}
+	tags := a.Index.Tags()
+	r.Tags.Total = len(tags)
+	r.Tags.Once = []string{}
+	for _, t := range tags {
+		if t.Count == 1 {
+			r.Tags.UsedOnce++
+			if len(r.Tags.Once) < 3*curatorSample {
+				r.Tags.Once = append(r.Tags.Once, t.Tag)
+			}
+		}
+	}
+	r.Tags.Variants = a.Index.TagVariants()
+	if r.Tags.Variants == nil {
+		r.Tags.Variants = [][]vault.TagCount{}
+	}
+	if len(r.Tags.Variants) > curatorSample {
+		r.Tags.Variants = r.Tags.Variants[:curatorSample]
+	}
+	r.Findings = r.Untagged.Count + r.Orphans.Count + r.StaleInbox.Count + r.UndescribedFolders.Count + len(r.Tags.Variants)
+	return r
+}
+
+// curatorReportOrNil is the report for the Activity panel, nil with the
+// curator off.
+func (a *API) curatorReportOrNil() *curatorReport {
+	if !a.Curator {
+		return nil
+	}
+	r := a.curatorReport()
+	return &r
+}
+
+// handleCuratorRun takes a fresh look at the vault and logs one line with
+// what it found. It used to log up to three "pending changes" that pointed
+// at the first untagged, orphaned and stale note and changed nothing; the
+// panel counted them as changes made.
 func (a *API) handleCuratorRun(w http.ResponseWriter, r *http.Request) {
 	if !a.Curator {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "changes": 0})
 		return
 	}
-	changes := 0
-	record := func(kind, target, detail string) {
-		a.Activity.Record(activity.Event{
-			Source: "curator", Actor: "Curator", Kind: kind,
-			Target: target, Detail: detail, Pending: true,
-		})
-		changes++
-	}
-	untagged := a.Index.FindUntagged()
-	if len(untagged) > 0 {
-		n := untagged[0]
-		record("tag", n.Path, "could infer tags from content")
-	}
-	if orphans := a.Index.FindOrphans(); len(orphans) > 0 {
-		record("link", orphans[0].Path, "no links in or out — suggest connections")
-	}
-	if stale := a.Index.FindInboxStale(a.Structure.Inbox, 14*24*time.Hour); len(stale) > 0 {
-		record("organize", stale[0].Path, "stale in the inbox — suggest a folder")
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "changes": changes})
+	rep := a.curatorReport()
+	a.Activity.Record(activity.Event{
+		Source: "curator", Actor: "Curator", Kind: "check",
+		Target: "the vault",
+		Detail: fmt.Sprintf("checked %d notes: %d untagged, %d unlinked, %d stale in the inbox, %d folders without a description, %d tag groups to merge, %d of %d tags used once",
+			rep.Notes, rep.Untagged.Count, rep.Orphans.Count, rep.StaleInbox.Count, rep.UndescribedFolders.Count,
+			len(rep.Tags.Variants), rep.Tags.UsedOnce, rep.Tags.Total),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "changes": rep.Findings, "report": rep})
 }
 
 func (a *API) handleListFolders(w http.ResponseWriter, r *http.Request) {

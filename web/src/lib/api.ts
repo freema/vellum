@@ -151,11 +151,34 @@ export interface ActivityEvent {
   session?: string
 }
 
+export interface CuratorFinding {
+  count: number
+  sample: { path: string; title: string }[]
+}
+
+/** What the curator found; it changes nothing itself. */
+export interface CuratorReport {
+  notes: number
+  untagged: CuratorFinding
+  orphans: CuratorFinding
+  staleInbox: CuratorFinding
+  undescribedFolders: CuratorFinding
+  tags: {
+    total: number
+    usedOnce: number
+    once: string[]
+    /** Tags that look like one tag written several ways, most used first. */
+    variants: { tag: string; count: number }[][]
+  }
+  findings: number
+}
+
 export interface CuratorStatus {
   enabled: boolean
   changes: number
   watching: number
   lastRun: string
+  report?: CuratorReport | null
 }
 
 export interface ActivityData {

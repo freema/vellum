@@ -20,7 +20,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `GET /api/agents/messages`, and `icon`, `about` and `places` on
   `GET /api/agents`.
 
+- **The curator reports what it found.** Its card in Activity lists the
+  notes without a tag, the notes nothing links to, what sits in the inbox
+  for two weeks, the folders without a description, the tags that look
+  like one tag written several ways and how many tags are on a single
+  note; each opens to the notes or tags it means.
+
+### Changed
+- **Tags do not depend on case.** `#MCP` and `#mcp` are one tag, shown in
+  lower case; the tag tools and the tag filter of search take either.
+  Nothing in the notes is rewritten.
+
 ### Fixed
+- **Numbers and colours are no longer tags.** An inline `#12` or `#0A0E17`
+  used to count as a tag, which filled the tag list of a vault with design
+  notes and changelogs. A tag named in the frontmatter is still a tag.
+- The curator card said it "auto-tags, links and tidies" and counted
+  "changes today". It never changed anything: **Run now** logged up to
+  three notes it might look at. It now says what it does, and the button
+  is **Check now**.
 - The **connected** count in the workspace's top bar was 0 most of the
   time: it was read only when the Connections drawer was opened, and it
   counted just the sessions that had called in the last 90 seconds. It now

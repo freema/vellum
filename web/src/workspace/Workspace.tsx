@@ -17,6 +17,7 @@ import {
   type AgentMessage,
   type AgentsData,
   type ConnectionsData,
+  type CuratorReport,
   type ActivityData,
   type ActivityEvent,
   type Notification,
@@ -642,7 +643,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       const r = await api.runCurator()
       setActivityData(await api.activity(activityFilter))
       showToast(
-        r.enabled ? `Curator ran — ${r.changes} suggestion${r.changes === 1 ? '' : 's'}` : 'Curator is off',
+        r.enabled ? `Curator checked the vault: ${r.changes} thing${r.changes === 1 ? '' : 's'} to look at` : 'Curator is off',
       )
     } catch (err) {
       if (!(err instanceof AuthError)) showToast('Curator run failed', 'danger')
@@ -1372,6 +1373,10 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           onFilter={changeActivityFilter}
           onRunCurator={runCurator}
           onClose={() => setActivityOpen(false)}
+          onOpenNote={(path) => {
+            setActivityOpen(false)
+            openNote(path)
+          }}
           showToast={showToast}
         />
       )}
@@ -4438,10 +4443,83 @@ function NotificationsPopover({
 
 // ---------------------------------------------------------------- activity / curator
 
+/** The curator's report: each finding opens to the notes or tags it means. */
+function CuratorFindings({ report, onOpenNote }: { report: CuratorReport; onOpenNote: (path: string) => void }) {
+  const notes: [string, string, CuratorReport['untagged']][] = [
+    ['Notes without a tag', 'Agents find them by search only.', report.untagged],
+    ['Notes with no links', 'Nothing points to them and they point nowhere.', report.orphans],
+    ['Stale in the inbox', 'Untouched for two weeks: file or delete.', report.staleInbox],
+    ['Folders without a description', 'An _index.md tells agents what the folder is for.', report.undescribedFolders],
+  ]
+  return (
+    <div className="ws-curator__report">
+      {notes.map(([label, hint, f]) => (
+        <details key={label} className="ws-curator__finding">
+          <summary title={hint}>
+            <span className={`ws-curator__n${f.count === 0 ? ' ws-curator__n--ok' : ''}`}>{f.count}</span>
+            <span className="ws-curator__label">{label}</span>
+          </summary>
+          <div className="ws-curator__hint">{f.count === 0 ? 'Nothing to do here.' : hint}</div>
+          {f.sample.map((n) => (
+            <button key={n.path} className="ws-curator__note" onClick={() => onOpenNote(n.path)} title={n.path}>
+              {n.title || n.path}
+            </button>
+          ))}
+          {f.count > f.sample.length && <div className="ws-curator__more">and {f.count - f.sample.length} more</div>}
+        </details>
+      ))}
+      <details className="ws-curator__finding">
+        <summary title="Tags that look like one tag written several ways">
+          <span className={`ws-curator__n${report.tags.variants.length === 0 ? ' ws-curator__n--ok' : ''}`}>
+            {report.tags.variants.length}
+          </span>
+          <span className="ws-curator__label">Tags written several ways</span>
+        </summary>
+        <div className="ws-curator__hint">
+          {report.tags.variants.length === 0
+            ? 'No look-alike tags.'
+            : 'Keep the first spelling and retag the notes that use the others.'}
+        </div>
+        {report.tags.variants.map((g) => (
+          <div key={g[0].tag} className="ws-curator__tags">
+            {g.map((t, i) => (
+              <span key={t.tag} className={`ws-curator__tag${i === 0 ? ' ws-curator__tag--keep' : ''}`}>
+                #{t.tag} <span className="ws-curator__tag-n">{t.count}</span>
+              </span>
+            ))}
+          </div>
+        ))}
+      </details>
+      <details className="ws-curator__finding">
+        <summary title="Tags on a single note">
+          <span className="ws-curator__n ws-curator__n--ok">{report.tags.usedOnce}</span>
+          <span className="ws-curator__label">
+            of {report.tags.total} tags are on one note only
+          </span>
+        </summary>
+        <div className="ws-curator__hint">
+          A tag on one note finds nothing a search would not. Worth keeping only where more notes will follow.
+        </div>
+        <div className="ws-curator__tags">
+          {report.tags.once.map((t) => (
+            <span key={t} className="ws-curator__tag">
+              #{t}
+            </span>
+          ))}
+          {report.tags.usedOnce > report.tags.once.length && (
+            <span className="ws-curator__more">and {report.tags.usedOnce - report.tags.once.length} more</span>
+          )}
+        </div>
+      </details>
+    </div>
+  )
+}
+
 const ACT_DOT: Record<string, string> = {
   tag: 'var(--accent)',
   link: 'var(--accent)',
   organize: 'var(--accent)',
+  check: 'var(--accent)',
   summary: 'var(--accent)',
   move: 'var(--accent)',
   archive: 'var(--status-backlog)',
@@ -4529,6 +4607,7 @@ function ActivityDrawer({
   onFilter,
   onRunCurator,
   onClose,
+  onOpenNote,
   showToast,
 }: {
   data: ActivityData | null
@@ -4539,6 +4618,7 @@ function ActivityDrawer({
   onFilter: (f: 'all' | 'mcp' | 'curator' | 'errors') => void
   onRunCurator: () => void
   onClose: () => void
+  onOpenNote: (path: string) => void
   showToast: (text: string, tone?: 'ok' | 'danger') => void
 }) {
   const cur = data?.curator
@@ -4584,23 +4664,24 @@ function ActivityDrawer({
                   <span className="ws-curator__name">Curator</span>
                   <span className={`ws-curator__badge${cur?.enabled ? '' : ' ws-curator__badge--off'}`}>
                     <span className="ws-curator__badge-dot" />
-                    {cur?.enabled ? 'watching' : 'off'}
+                    {cur?.enabled ? 'on' : 'off'}
                   </span>
                 </div>
-                <div className="ws-curator__sub">Auto-tags, links and tidies your vault.</div>
+                <div className="ws-curator__sub">Finds what needs tidying. It changes nothing on its own.</div>
               </div>
               <button className="ws-curator__run" onClick={onRunCurator}>
-                Run now
+                Check now
               </button>
             </div>
             <div className="ws-curator__divider" />
             <div className="ws-curator__meta">
-              <span>ran {cur?.lastRun ?? 'never'}</span>
+              <span>checked {cur?.lastRun && cur.lastRun !== 'never' ? `${cur.lastRun} ago` : 'on open'}</span>
               <span className="ws-curator__mid-dot">·</span>
-              <span>{cur?.changes ?? 0} changes today</span>
+              <span>{cur?.report?.findings ?? 0} to look at</span>
               <span className="ws-curator__mid-dot">·</span>
-              <span>watching {cur?.watching ?? totalNotes} notes</span>
+              <span>{cur?.watching ?? totalNotes} notes</span>
             </div>
+            {cur?.report && <CuratorFindings report={cur.report} onOpenNote={onOpenNote} />}
           </div>
           <div className="ws-activity__search">
             <Icon name="search" size={14} className="ws-activity__search-icon" />

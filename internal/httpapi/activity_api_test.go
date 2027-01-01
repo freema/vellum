@@ -503,3 +503,86 @@ func TestCuratorRun(t *testing.T) {
 		t.Fatal("curator should be enabled in test server")
 	}
 }
+
+// The curator reports what it found; it does not pretend to have changed
+// anything.
+func TestCuratorReport(t *testing.T) {
+	srv, v := newActivityServer(t)
+	write := func(path, body string) {
+		t.Helper()
+		resp, _ := doReq(t, http.MethodPut, srv.URL+"/api/notes/"+path, body, nil)
+		if resp.StatusCode >= 300 {
+			t.Fatalf("put %s: %d", path, resp.StatusCode)
+		}
+	}
+	_ = v
+	write("projects/x/a.md", "# A\n\nno tags here\n")
+	write("projects/x/b.md", "---\ntags: [open-source, game]\n---\n# B\n\ncolour #0A0E17 and issue #12\n")
+	write("projects/x/c.md", "---\ntags: [OpenSource, games, Game]\n---\n# C\n")
+
+	resp, body := doReq(t, http.MethodPost, srv.URL+"/api/curator/run", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	var got struct {
+		Changes int
+		Report  struct {
+			Untagged struct {
+				Count  int
+				Sample []struct{ Path string }
+			}
+			Tags struct {
+				Total, UsedOnce int
+				Variants        [][]struct {
+					Tag   string
+					Count int
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	rep := got.Report
+	found := false
+	for _, s := range rep.Untagged.Sample {
+		found = found || s.Path == "projects/x/a.md"
+	}
+	if !found {
+		t.Errorf("untagged = %+v", rep.Untagged)
+	}
+	var groups []string
+	for _, g := range rep.Tags.Variants {
+		var names []string
+		for _, tc := range g {
+			names = append(names, tc.Tag)
+		}
+		groups = append(groups, strings.Join(names, "+"))
+	}
+	joined := strings.Join(groups, " ")
+	if !strings.Contains(joined, "game+games") || !strings.Contains(joined, "open-source+opensource") {
+		t.Errorf("tag variants = %v", groups)
+	}
+	if strings.Contains(string(body), "0A0E17") || strings.Contains(string(body), "0a0e17") {
+		t.Error("a colour is reported as a tag")
+	}
+
+	// One line in the log, and nothing pending.
+	_, act := doReq(t, http.MethodGet, srv.URL+"/api/activity?filter=curator", "", nil)
+	var log struct {
+		Curator struct{ Report *struct{ Notes int } }
+		Events  []struct {
+			Detail  string
+			Pending bool
+		}
+	}
+	if err := json.Unmarshal(act, &log); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.Events) != 1 || log.Events[0].Pending || !strings.Contains(log.Events[0].Detail, "tag groups to merge") {
+		t.Errorf("curator log = %+v", log.Events)
+	}
+	if log.Curator.Report == nil || log.Curator.Report.Notes == 0 {
+		t.Errorf("no report in the activity answer: %+v", log.Curator)
+	}
+}

@@ -435,7 +435,7 @@ func (ix *Index) PathsByTag(tag string) []string {
 	ix.maybeReconcile()
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
-	return sortedKeys(ix.tags[tag])
+	return sortedKeys(ix.tags[strings.ToLower(tag)]) // tags are kept in lower case
 }
 
 // Backlinks returns the sorted paths of notes linking to path.

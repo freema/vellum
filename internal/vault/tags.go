@@ -14,7 +14,7 @@ func (v *Vault) AddTags(path string, tags []string, expectedHash string) ([]stri
 		seen := map[string]bool{}
 		out := append([]string{}, current...)
 		for _, t := range current {
-			seen[t] = true
+			seen[strings.ToLower(t)] = true
 		}
 		for _, t := range normalizeTags(tags) {
 			if !seen[t] {
@@ -36,7 +36,7 @@ func (v *Vault) RemoveTags(path string, tags []string, expectedHash string) ([]s
 	return v.mutateTags(path, expectedHash, func(current []string) []string {
 		var out []string
 		for _, t := range current {
-			if !drop[t] {
+			if !drop[strings.ToLower(t)] {
 				out = append(out, t)
 			}
 		}
@@ -44,10 +44,12 @@ func (v *Vault) RemoveTags(path string, tags []string, expectedHash string) ([]s
 	})
 }
 
+// normalizeTags trims the tags an agent or the owner passed, drops a leading
+// # and lowers the case: tags do not depend on it (extractTags).
 func normalizeTags(tags []string) []string {
 	var out []string
 	for _, t := range tags {
-		if t = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "#")); t != "" {
+		if t = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t), "#"))); t != "" {
 			out = append(out, t)
 		}
 	}

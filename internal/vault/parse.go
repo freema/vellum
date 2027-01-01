@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -102,19 +103,59 @@ func stripFencedCode(body string) string {
 // inlineTags extracts #tags from the body, skipping fenced code blocks.
 // A tag must follow start-of-line or whitespace, so URL fragments
 // (https://x/page#frag) never match.
+//
+// Not everything after a # is a tag: `#12` is an issue or a list number and
+// `#0A0E17` a colour. Those used to fill the tag list of any vault with
+// design notes or changelogs, so they are left out (isNotATag). A tag named
+// in the frontmatter is always a tag.
 func inlineTags(body string) []string {
 	var out []string
 	for _, m := range inlineTagRe.FindAllStringSubmatch(stripFencedCode(body), -1) {
-		out = append(out, m[2])
+		if t := strings.TrimRight(m[2], "/_-"); t != "" && !isNotATag(t) {
+			out = append(out, t)
+		}
 	}
 	return out
 }
 
+// isNotATag reports whether an inline #word is a number or a hex colour
+// rather than a tag: digits only, or 3, 4, 6 or 8 hex digits that either
+// include a digit (#0A0E17, #4488FF) or repeat one letter (#fff). A hex
+// word made of letters only (#cafe, #added) stays a tag.
+func isNotATag(t string) bool {
+	digits, hex, first, same := 0, true, rune(0), true
+	for i, r := range t {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F'):
+		default:
+			hex = false
+		}
+		if i == 0 {
+			first = unicode.ToLower(r)
+		} else if unicode.ToLower(r) != first {
+			same = false
+		}
+	}
+	if digits == len(t) {
+		return true
+	}
+	switch len(t) {
+	case 3, 4, 6, 8:
+		return hex && (digits > 0 || same)
+	}
+	return false
+}
+
 // extractTags merges frontmatter and inline tags, deduplicated and sorted.
+// Tags do not depend on case: #MCP and #mcp are one tag, kept in lower case,
+// so a hashtag copied from somewhere does not start a second tag.
 func extractTags(fm map[string]any, body string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, t := range append(frontmatterTags(fm), inlineTags(body)...) {
+		t = strings.ToLower(t)
 		if !seen[t] {
 			seen[t] = true
 			out = append(out, t)

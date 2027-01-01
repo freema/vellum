@@ -111,3 +111,14 @@ func TestDeriveTitle(t *testing.T) {
 		})
 	}
 }
+
+// Numbers and colours after a # are not tags; tags do not depend on case.
+func TestInlineTagsSkipNumbersAndColours(t *testing.T) {
+	body := "Fixes #12 and #3, see palette #0A0E17 #4488FF #fff #FB998F #5E1836/ #2D4B41\n" +
+		"but #1on1 #cafe #added #g1 #2026-plan #v2 stay, and #MCP is #mcp\n"
+	got := extractTags(map[string]any{"tags": []any{"AI", "12"}}, body)
+	want := []string{"12", "1on1", "2026-plan", "added", "ai", "cafe", "g1", "mcp", "v2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("extractTags() = %v\n want %v", got, want)
+	}
+}

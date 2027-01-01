@@ -2306,3 +2306,53 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- curator report: what it found, each finding opens to its notes ---- */
+.ws-curator__report { margin-top: 12px; border-top: 1px solid var(--line-soft); }
+.ws-curator__finding { border-bottom: 1px solid var(--line-soft); }
+.ws-curator__finding:last-child { border-bottom: 0; }
+.ws-curator__finding > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.ws-curator__finding > summary::-webkit-details-marker { display: none; }
+.ws-curator__finding > summary::after { content: '▸'; margin-left: auto; color: var(--ink-faint); font-size: 11px; }
+.ws-curator__finding[open] > summary::after { content: '▾'; }
+.ws-curator__n { font-family: var(--font-serif); font-size: 17px; font-weight: 500; min-width: 26px; color: var(--accent); }
+.ws-curator__n--ok { color: var(--ink-faint); }
+.ws-curator__label { font-size: 12.5px; color: var(--ink); }
+.ws-curator__hint { font-size: 12px; line-height: 1.45; color: var(--ink-muted); padding: 0 0 8px 36px; }
+.ws-curator__note {
+  display: block;
+  width: 100%;
+  padding: 5px 8px 5px 36px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-curator__note:hover { background: var(--accent-soft); }
+.ws-curator__more { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-faint); padding: 4px 0 8px 36px; }
+.ws-curator__tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 0 8px 36px; }
+.ws-curator__tags .ws-curator__more { padding: 0; }
+.ws-curator__tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  background: var(--bg-inactive-chip);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.ws-curator__tag--keep { color: var(--accent); background: var(--accent-soft); }
+.ws-curator__tag-n { color: var(--ink-faint); }
