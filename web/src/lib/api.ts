@@ -125,7 +125,10 @@ export interface AgentsData {
 
 export interface ConnectionsData {
   endpoint: string
+  /** Sessions that called in the last 90 seconds. */
   activeCount: number
+  /** Agents that called within the last hour. */
+  connectedCount: number
   totalCalls: number
   connections: Connection[]
 }

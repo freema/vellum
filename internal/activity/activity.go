@@ -259,15 +259,18 @@ type SessionView struct {
 	Status string `json:"status"` // active | idle
 }
 
-// Sessions returns non-revoked sessions, most recently seen first, each with
-// an active/idle status derived from LastSeen.
+// Sessions returns non-revoked sessions that called within agentGone, most
+// recently seen first, each with an active/idle status derived from
+// LastSeen. The server cannot tell a quiet client from one that left, and a
+// client gets a new session with every new token, so older ones would only
+// pile up.
 func (r *Recorder) Sessions() []SessionView {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
 	var out []SessionView
 	for _, s := range r.sessions {
-		if s.revoked {
+		if s.revoked || now.Sub(s.LastSeen) > agentGone {
 			continue
 		}
 		status := "active"

@@ -207,10 +207,18 @@ func (a *API) handleConnections(w http.ResponseWriter, r *http.Request) {
 	sessions := a.Activity.Sessions()
 	conns := make([]conn, 0, len(sessions))
 	active := 0
+	agents := map[string]bool{}
 	for _, s := range sessions {
 		if s.Status == "active" {
 			active++
 		}
+		// An agent with three sessions is one agent; a session without a
+		// name counts for itself.
+		who := s.Agent
+		if who == "" {
+			who = "session:" + s.ID
+		}
+		agents[who] = true
 		conns = append(conns, conn{
 			ID: s.ID, Name: s.Name, Kind: s.Kind, Mono: monogram(s.Name),
 			Status: s.Status, Since: durSince(now.Sub(s.FirstSeen)),
@@ -222,8 +230,11 @@ func (a *API) handleConnections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"endpoint":    a.Endpoint,
 		"activeCount": active,
-		"totalCalls":  a.Activity.TotalCalls(),
-		"connections": conns,
+		// connectedCount is how many agents called within the last hour;
+		// activeCount how many sessions are calling right now.
+		"connectedCount": len(agents),
+		"totalCalls":     a.Activity.TotalCalls(),
+		"connections":    conns,
 	})
 }
 

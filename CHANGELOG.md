@@ -21,10 +21,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `GET /api/agents`.
 
 ### Fixed
-- The **connected** count in the workspace's top bar stayed at 0 until the
-  Connections drawer was opened, whatever was connected. It is now read on
-  load, every 30 seconds and when the tab regains focus, and the open
-  drawer refreshes every 5 seconds.
+- The **connected** count in the workspace's top bar was 0 most of the
+  time: it was read only when the Connections drawer was opened, and it
+  counted just the sessions that had called in the last 90 seconds. It now
+  counts the agents that called within the last hour, and is read on load,
+  every 30 seconds and when the tab regains focus; the open drawer
+  refreshes every 5 seconds and says how many are calling right now.
+- Connections no longer lists sessions that have been quiet for over an
+  hour, and folds the repeated sessions of one agent and client into one.
 
 ## [1.16.1] — 2027-01-01
 

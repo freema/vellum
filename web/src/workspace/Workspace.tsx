@@ -1145,7 +1145,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         onOpenPalette={() => setPaletteOpen(true)}
         onToggleTheme={toggleTheme}
         onOpenHelp={() => setHelpOpen(true)}
-        connActiveCount={connData?.activeCount ?? 0}
+        connActiveCount={connData?.connectedCount ?? connData?.activeCount ?? 0}
         onOpenConnections={openConnections}
         onOpenAgents={() => setRoomOpen(true)}
         agentsWaiting={(agentsData?.agents ?? []).reduce((n, a) => n + a.waiting.length + a.working.length, 0)}
@@ -4050,7 +4050,17 @@ function ConnectionsDrawer({
   onRevoke: (id: string) => void
   onOpenNote: (path: string) => void
 }) {
-  const conns = data?.connections ?? []
+  // A client gets a new session with every new token, so one agent shows up
+  // several times. Sessions that cannot be revoked anyway are folded into
+  // the most recent one of the same agent and client.
+  const seen = new Set<string>()
+  const conns = (data?.connections ?? []).filter((c) => {
+    if (c.revocable) return true
+    const key = `${c.agent ?? ''}|${c.name}|${c.kind}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   // An agent with nothing on its plate is already in the list of sessions.
   const busy = agents.filter((a) => a.working.length + a.waiting.length > 0)
   return (
@@ -4061,7 +4071,7 @@ function ConnectionsDrawer({
           <div className="ws-drawer__head-row">
             <div>
               <div className="ws-drawer__title">MCP connections</div>
-              <div className="ws-drawer__sub">Live sessions held in the server’s memory.</div>
+              <div className="ws-drawer__sub">Sessions that called in the last hour, held in the server’s memory.</div>
             </div>
             <button className="ws-drawer__esc" aria-label="Close" onClick={onClose}>
               <EscMark />
@@ -4073,8 +4083,13 @@ function ConnectionsDrawer({
           </div>
           <div className="ws-conn__stats">
             <div className="ws-conn__stat">
+              <div className="ws-conn__stat-n">{data?.connectedCount ?? 0}</div>
+              <div className="ws-conn__stat-l">agents in the last hour</div>
+            </div>
+            <div className="ws-conn__stat-div" />
+            <div className="ws-conn__stat">
               <div className="ws-conn__stat-n">{data?.activeCount ?? 0}</div>
-              <div className="ws-conn__stat-l">active clients</div>
+              <div className="ws-conn__stat-l">calling now</div>
             </div>
             <div className="ws-conn__stat-div" />
             <div className="ws-conn__stat">
