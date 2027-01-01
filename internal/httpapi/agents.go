@@ -221,6 +221,12 @@ func (a *API) handleAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		return v
 	}
+	// An agent that introduced itself stays listed when it is not connected
+	// and holds no task: its face and what it is for are still needed, to
+	// read what it said and to pick it for a handoff.
+	for _, pr := range a.Profiles.All() {
+		get(pr.Name)
+	}
 	if a.Activity != nil {
 		for _, s := range a.Activity.Agents() {
 			v := get(s.Name)

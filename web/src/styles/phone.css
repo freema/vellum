@@ -681,6 +681,8 @@
   .ws-room-event { font-size: 13px; padding: 7px 13px; }
   .ws-room-roster { margin: 14px 0 0; padding: 0 16px 8px; }
   .ws-room-agent { flex-basis: 82%; }
+  .ws-room-tabs { padding: 10px 12px; }
+  .ws-room-tab { font-size: 14.5px; padding: 10px 14px; }
 }
 
 /* curator report */

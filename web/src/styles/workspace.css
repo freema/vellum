@@ -2274,6 +2274,25 @@
 .ws-room__new { display: flex; align-items: center; gap: 12px; font-size: 12px; font-weight: 500; color: var(--accent); }
 .ws-room__new::before, .ws-room__new::after { content: ''; flex: 1; height: 1px; background: var(--accent); opacity: 0.45; }
 
+.ws-room-tabs {
+  flex: none; display: flex; gap: 6px; padding: 10px 20px;
+  overflow-x: auto; border-bottom: 1px solid var(--line-soft);
+}
+.ws-room-tab {
+  flex: none; display: inline-flex; align-items: center; gap: 3px;
+  font: inherit; font-size: 12.5px; line-height: 1; white-space: nowrap;
+  padding: 7px 12px; border-radius: 999px; cursor: pointer;
+  color: var(--ink-muted); background: transparent; border: 1px solid var(--line);
+}
+.ws-room-tab:hover { border-color: var(--line-hover); color: var(--ink); }
+.ws-room-tab[aria-selected='true'] { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 500; }
+.ws-room-tab__hash { opacity: 0.55; }
+.ws-room-tab__new {
+  margin-left: 5px; min-width: 16px; padding: 2px 5px; border-radius: 999px;
+  font-size: 10px; text-align: center;
+  color: var(--on-accent); background: var(--accent);
+}
+.ws-room-tab[aria-selected='true'] .ws-room-tab__new { color: var(--accent); background: var(--on-accent); }
 .ws-room-event {
   align-self: center; max-width: 100%;
   display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px 6px;

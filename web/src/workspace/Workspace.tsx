@@ -4196,6 +4196,13 @@ function AgentAvatar({
 
 const ROOM_SEEN_KEY = 'vellum_agents_seen'
 
+/** The room a task's talk belongs to: its project, or its top folder. */
+function roomOf(path: string): string {
+  const parts = path.split('/')
+  if (parts.length < 2) return 'vault'
+  return parts[0] === 'projects' && parts.length > 2 ? parts[1] : parts[0]
+}
+
 /**
  * The agents room: who is connected, and what agents handed to each other
  * and reported, as one conversation across all tasks. The lines come from
@@ -4236,7 +4243,29 @@ function AgentsRoom({
     }
   }, [count, lastAt])
   const byName = new Map(agents.map((a) => [a.name, a]))
-  const firstNew = seenUntil && messages ? messages.findIndex((m) => m.at > seenUntil) : -1
+  // Rooms follow the work: one per project folder the tasks live in, so
+  // nothing has to be set up and a task is always in exactly one room.
+  const [room, setRoom] = useState('')
+  const rooms = useMemo(() => {
+    const by = new Map<string, { name: string; n: number; fresh: number; last: string }>()
+    for (const m of messages ?? []) {
+      const name = roomOf(m.path)
+      const r = by.get(name) ?? { name, n: 0, fresh: 0, last: '' }
+      r.n++
+      if (seenUntil && m.at > seenUntil) r.fresh++
+      if (m.at > r.last) r.last = m.at
+      by.set(name, r)
+    }
+    return [...by.values()].sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : a.name.localeCompare(b.name)))
+  }, [messages, seenUntil])
+  const inRoom = rooms.some((r) => r.name === room) ? room : ''
+  const shown = messages && inRoom ? messages.filter((m) => roomOf(m.path) === inRoom) : messages
+  const firstNew = seenUntil && shown ? shown.findIndex((m) => m.at > seenUntil) : -1
+  useEffect(() => {
+    // Another room starts at its newest line too.
+    const el = bodyRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [inRoom])
   const day = (iso: string) =>
     new Date(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
   const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -4296,9 +4325,30 @@ function AgentsRoom({
             </div>
           )}
         </div>
+        {rooms.length > 1 && (
+          <div className="ws-room-tabs" role="tablist" aria-label="Rooms">
+            <button role="tab" aria-selected={!inRoom} className="ws-room-tab" onClick={() => setRoom('')}>
+              All
+            </button>
+            {rooms.map((r) => (
+              <button
+                key={r.name}
+                role="tab"
+                aria-selected={inRoom === r.name}
+                className="ws-room-tab"
+                onClick={() => setRoom(r.name)}
+                title={`${r.n} message${r.n === 1 ? '' : 's'}`}
+              >
+                <span className="ws-room-tab__hash">#</span>
+                {r.name}
+                {r.fresh > 0 && <span className="ws-room-tab__new">{r.fresh}</span>}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="ws-room vscroll" ref={bodyRef}>
-          {messages?.map((m, i) => {
-            const prev = i > 0 ? messages[i - 1] : null
+          {shown?.map((m, i) => {
+            const prev = i > 0 ? shown[i - 1] : null
             const mine = m.agent === 'owner'
             const newDay = !prev || day(prev.at) !== day(m.at)
             const hue = { '--agent-hue': agentHue(m.agent) } as CSSProperties
