@@ -93,12 +93,14 @@ over stdio, where there is one local client.
 
 ### Curator tools (`VELLUM_CURATOR=on`, default off)
 
-All read-only. They return **ranked context, never actions** — the agent
-reads the suggestions, decides, and acts through the regular write/move/
-tag tools. vellum itself never calls an LLM.
+All read-only. They return **context, never actions** — the agent reads
+the report or the suggestions, decides, and acts through the regular
+write/move/tag tools. vellum itself never calls an LLM. What each check of
+the report means is in [curator.md](curator.md).
 
 | Tool | Title | Summary |
 | --- | --- | --- |
+| `curator_report` | Curator report | What needs tidying, each kind with its count and the first 8: possible secrets (masked), broken links with the closest existing note, similar notes, unlinked mentions, tasks with an unknown status or an expired claim, done tasks not archived, open markers, untagged and unlinked notes, stale inbox, undescribed folders, tags written several ways |
 | `suggest_location` | Suggest location | Rank folders for new content by tag overlap and by words shared with the folder description; each candidate carries its folder's `description` |
 | `suggest_tags` | Suggest tags | Excerpt, current tags, vault vocabulary, linked-note tags |
 | `suggest_links` | Suggest links | Unreciprocated backlinks, title mentions, shared tags |

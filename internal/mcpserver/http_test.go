@@ -191,13 +191,13 @@ func TestMCPOverHTTPFullFlow(t *testing.T) {
 	session := connectHTTP(t, srv, fetchToken(t, srv))
 	ctx := context.Background()
 
-	// tools/list: 17 core + 3 handoff + 7 curator tools.
+	// tools/list: 17 core + 3 handoff + 8 curator tools.
 	tools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 27 {
-		t.Errorf("tools = %d, want 27 (17 core + 3 handoff + 7 curator)", len(tools.Tools))
+	if len(tools.Tools) != 28 {
+		t.Errorf("tools = %d, want 28 (17 core + 3 handoff + 8 curator)", len(tools.Tools))
 	}
 
 	call := func(name string, args map[string]any) *mcp.CallToolResult {

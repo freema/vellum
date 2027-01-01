@@ -47,6 +47,9 @@ type Deps struct {
 	// Connected, when set, lists the agent names connected right now, for
 	// the list of other agents whoami returns.
 	Connected func() []string
+	// Hygiene is the curator's note scanner, shared with the REST API so
+	// both use one cache. Created when nil.
+	Hygiene *vault.Hygiene
 }
 
 // New builds the MCP server with all vellum tools registered.
@@ -98,7 +101,7 @@ func instructions(d Deps) string {
 - Notes are also exposed as MCP resources (vellum://note/{path}); subscribe to one to receive resources/updated notifications when it changes.`
 	s += "\n- " + folderContextInstruction(d)
 	if d.Curator {
-		s += "\n- Curator tools (suggest_*, find_*) return ranked context only — nothing moves automatically. Read the suggestions, decide, then act via the write/move/tag tools."
+		s += "\n- Curator tools (curator_report, suggest_*, find_*) return context only — nothing moves automatically. curator_report lists what needs tidying; read it, decide, then act via the write/move/tag tools. Never copy a secret it points at into another note or into your reply."
 	}
 	if d.ShareTools && d.Shares != nil {
 		s += shareInstructions

@@ -379,11 +379,19 @@ costs): [docs/sharing.md](docs/sharing.md).
   in the note, and `vellum watch -agent codex -exec '…'` starts an agent
   when a task arrives. Who holds what shows in the workspace. See
   [docs/handoff.md](docs/handoff.md).
-- **Curator** (`VELLUM_CURATOR=on`, default off): deterministic context
-  tools: folder suggestions by tag and description overlap, tag vocabulary
-  for a note, link candidates, untagged/orphaned/stale-inbox lists, folders
-  that still lack a description. No API keys, no LLM calls from the server,
-  moves stay behind the regular `move_note`.
+- **Curator** (`VELLUM_CURATOR=on`, default off): finds what needs
+  tidying and changes nothing on its own. Its report, in the workspace's
+  Activity panel and as the `curator_report` tool, lists notes that may
+  hold a secret, broken links, notes that say nearly the same, notes that
+  name another without linking it, tasks with an unknown status or an
+  expired claim, done tasks not archived, open `TODO` / `(ověřit)`
+  markers, untagged and unlinked notes, and tags written several ways.
+  In the workspace each finding has its fix as a button (point a link at
+  the right note, remove it, set a status, archive, merge tags), and the
+  ones that need reading can be handed to an agent as a task. Agents also
+  get context tools: folder suggestions, tag vocabulary, link candidates.
+  No API keys, no LLM calls from the server; similar means shared text,
+  not shared meaning. See [docs/curator.md](docs/curator.md).
 
 ## Configuration
 

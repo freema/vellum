@@ -383,10 +383,16 @@ func cleanLogMessage(s string) string {
 // starts that section at the end of the note when there is none. With
 // several such headings the last one is used.
 func appendProgress(body, line string) string {
+	return appendToSection(body, ProgressHeading, line)
+}
+
+// appendToSection adds line at the end of the section named heading, or
+// starts that section at the end of the note when there is none.
+func appendToSection(body, heading, line string) string {
 	lines := strings.SplitAfter(body, "\n")
 	hs := scanHeadings(lines)
 	for i := len(hs) - 1; i >= 0; i-- {
-		if !strings.EqualFold(strings.TrimSpace(hs[i].text), ProgressHeading) {
+		if !strings.EqualFold(strings.TrimSpace(hs[i].text), heading) {
 			continue
 		}
 		end := len(lines)
@@ -406,7 +412,7 @@ func appendProgress(body, line string) string {
 	if strings.TrimSpace(base) != "" && !strings.HasSuffix(base, "\n\n") {
 		base += "\n"
 	}
-	return base + "## " + ProgressHeading + "\n\n" + line + "\n"
+	return base + "## " + heading + "\n\n" + line + "\n"
 }
 
 // ClaimTTL is how long a claim holds without being renewed.

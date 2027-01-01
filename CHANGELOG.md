@@ -20,11 +20,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `GET /api/agents/messages`, and `icon`, `about` and `places` on
   `GET /api/agents`.
 
-- **The curator reports what it found.** Its card in Activity lists the
-  notes without a tag, the notes nothing links to, what sits in the inbox
-  for two weeks, the folders without a description, the tags that look
-  like one tag written several ways and how many tags are on a single
-  note; each opens to the notes or tags it means.
+- **The curator reports what it found.** Its card in Activity lists
+  notes that may hold a secret (the value is never shown), links to notes
+  that do not exist, notes that say nearly the same, notes that name
+  another without linking it, tasks with an unknown status or an expired
+  claim, done tasks not archived, open `TODO` / `(ověřit)` markers,
+  untagged and unlinked notes, stale inbox notes, folders without a
+  description, and tags written several ways. Each opens to the notes or
+  tags it means ([docs/curator.md](docs/curator.md)).
+- **Fixes on the findings.** A broken link can be pointed at the note it
+  most likely meant or removed, a mention turned into a link, a task's
+  status set, a done task archived, look-alike tags merged. Each is one
+  edit, done when you click it. Findings that need reading (two similar
+  notes, a secret) can be handed to an agent as a task. The curator still
+  changes nothing by itself.
+- `curator_report`, an eighth curator tool, gives agents the same report.
+- The e-mail digest says in one line how much the curator found, in
+  counts only.
+- `POST /api/curator/fix`.
 
 ### Changed
 - **Tags do not depend on case.** `#MCP` and `#mcp` are one tag, shown in
@@ -35,6 +48,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Numbers and colours are no longer tags.** An inline `#12` or `#0A0E17`
   used to count as a tag, which filled the tag list of a vault with design
   notes and changelogs. A tag named in the frontmatter is still a tag.
+- Removing a note's last tag left an empty frontmatter block that the
+  next `add_tags` did not see, so the note got a second block.
 - The curator card said it "auto-tags, links and tidies" and counted
   "changes today". It never changed anything: **Run now** logged up to
   three notes it might look at. It now says what it does, and the button

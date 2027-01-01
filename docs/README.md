@@ -20,6 +20,8 @@ The pages here go deeper.
 - [sharing.md](sharing.md): public read-only links to single notes.
 - [handoff.md](handoff.md): handing tasks between agents (Claude, Codex):
   agent names, `handoff_task`, `claim_task`, `vellum watch`.
+- [curator.md](curator.md): what the curator checks, the fixes the
+  workspace offers for each finding, and what it leaves alone.
 
 ## Security
 

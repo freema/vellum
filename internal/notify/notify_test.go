@@ -243,3 +243,17 @@ func TestWriteDigestPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The curator's line is part of both bodies and names what it was given,
+// nothing more.
+func TestDigestCarriesTheCuratorNote(t *testing.T) {
+	now := time.Date(2027, 1, 2, 8, 0, 0, 0, time.UTC)
+	note := "Curator: 3 things to look at: 1 note that may hold a secret, 2 broken links."
+	m := DigestWithNote(fakeTasks{}, "", now, 24*time.Hour, note)
+	if !strings.Contains(m.Text, note) || !strings.Contains(m.HTML, "2 broken links") {
+		t.Errorf("note missing:\n%s", m.Text)
+	}
+	if plain := Digest(fakeTasks{}, "", now, 24*time.Hour); strings.Contains(plain.Text, "Curator") {
+		t.Errorf("a digest without a note mentions the curator:\n%s", plain.Text)
+	}
+}

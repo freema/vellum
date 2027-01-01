@@ -20,6 +20,15 @@ func splitFrontmatter(content string) (rawYAML, body string) {
 			return "", content
 		}
 	}
+	// An empty block, as removing a note's last field leaves it.
+	for _, empty := range []string{"---\n", "---\r\n"} {
+		if body, ok := strings.CutPrefix(rest, empty); ok {
+			return "", body
+		}
+	}
+	if rest == "---" {
+		return "", ""
+	}
 	for _, delim := range []string{"\r\n---\r\n", "\r\n---\n", "\n---\r\n", "\n---\n"} {
 		if i := strings.Index(rest, delim); i >= 0 {
 			return strings.TrimSuffix(rest[:i], "\r"), rest[i+len(delim):]

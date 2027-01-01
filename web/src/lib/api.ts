@@ -151,9 +151,47 @@ export interface ActivityEvent {
   session?: string
 }
 
-export interface CuratorFinding {
+export interface CuratorFinding<T = { path: string; title: string }> {
   count: number
-  sample: { path: string; title: string }[]
+  sample: T[]
+}
+
+/** One line of a note the curator points at; a secret's text is masked. */
+export interface CuratorLine {
+  path: string
+  title: string
+  line: number
+  text: string
+  count: number
+}
+
+export interface CuratorBrokenLink {
+  path: string
+  title: string
+  link: string
+  suggest?: string
+}
+
+export interface CuratorSimilar {
+  a: string
+  aTitle: string
+  b: string
+  bTitle: string
+  percent: number
+}
+
+export interface CuratorMissingLink {
+  path: string
+  title: string
+  target: string
+  targetTitle: string
+}
+
+export interface CuratorTask {
+  path: string
+  title: string
+  status?: string
+  detail?: string
 }
 
 /** What the curator found; it changes nothing itself. */
@@ -163,6 +201,14 @@ export interface CuratorReport {
   orphans: CuratorFinding
   staleInbox: CuratorFinding
   undescribedFolders: CuratorFinding
+  secrets: CuratorFinding<CuratorLine>
+  markers: CuratorFinding<CuratorLine>
+  brokenLinks: CuratorFinding<CuratorBrokenLink>
+  similar: CuratorFinding<CuratorSimilar>
+  missingLinks: CuratorFinding<CuratorMissingLink>
+  unknownStatus: CuratorFinding<CuratorTask>
+  doneLingering: CuratorFinding<CuratorTask>
+  abandoned: CuratorFinding<CuratorTask>
   tags: {
     total: number
     usedOnce: number
@@ -170,8 +216,20 @@ export interface CuratorReport {
     /** Tags that look like one tag written several ways, most used first. */
     variants: { tag: string; count: number }[][]
   }
+  /** Checks left out because the vault is too large for them. */
+  skipped?: string[]
   findings: number
 }
+
+/** One fix the curator card offers; the server does exactly this and no more. */
+export type CuratorFix =
+  | { action: 'fix-link'; path: string; link: string; to: string }
+  | { action: 'remove-link'; path: string; link: string }
+  | { action: 'add-link'; path: string; target: string }
+  | { action: 'set-status'; path: string; status: string }
+  | { action: 'archive'; path: string }
+  | { action: 'merge-tags'; from: string[]; tag: string }
+  | { action: 'handoff'; agent: string; title: string; detail: string; paths: string[] }
 
 export interface CuratorStatus {
   enabled: boolean
@@ -627,6 +685,16 @@ export class ApiClient {
 
   async runCurator(): Promise<{ enabled: boolean; changes: number }> {
     return (await this.request('POST', '/api/curator/run')) as { enabled: boolean; changes: number }
+  }
+
+  async curatorFix(fix: CuratorFix): Promise<{ ok: boolean; changed?: number | boolean; path?: string; inline?: string[]; existing?: boolean }> {
+    return (await this.request('POST', '/api/curator/fix', JSON.stringify(fix))) as {
+      ok: boolean
+      changed?: number | boolean
+      path?: string
+      inline?: string[]
+      existing?: boolean
+    }
   }
 
   private async request(

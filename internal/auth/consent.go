@@ -48,6 +48,7 @@ var curatorConsentTools = []consentTool{
 	{"find_untagged", "read", "Find notes without tags"},
 	{"find_inbox_stale", "read", "Find old notes left in the inbox"},
 	{"find_undescribed_folders", "read", "Find folders without a description"},
+	{"curator_report", "read", "Report what needs tidying in the vault"},
 }
 
 // shareConsentTools are listed when VELLUM_SHARING=on gives agents the share

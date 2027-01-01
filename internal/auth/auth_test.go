@@ -1004,7 +1004,7 @@ func TestConsentToolList(t *testing.T) {
 			t.Errorf("%s missing from the consent screen", tool)
 		}
 	}
-	if !strings.Contains(page, "Authorize 29 tools") {
-		t.Error("tool count is not 29 with curator and share tools")
+	if !strings.Contains(page, "Authorize 30 tools") {
+		t.Error("tool count is not 30 with curator and share tools")
 	}
 }

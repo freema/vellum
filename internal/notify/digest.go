@@ -62,6 +62,7 @@ type digestData struct {
 	Preheader string
 	Headline  string
 	Summary   string
+	Note      string // one more line under the summary, "" for none
 	Date      string
 	Sections  []digestSection
 	VaultURL  string
@@ -73,6 +74,12 @@ type digestData struct {
 // the last window (normally the digest interval). Tasks are listed most
 // recently updated first.
 func Digest(ix Tasks, publicURL string, now time.Time, window time.Duration) Message {
+	return DigestWithNote(ix, publicURL, now, window, "")
+}
+
+// DigestWithNote is Digest with one more line under the summary, which is
+// where the curator says how much there is to tidy.
+func DigestWithNote(ix Tasks, publicURL string, now time.Time, window time.Duration, note string) Message {
 	base := strings.TrimRight(publicURL, "/")
 	inprog := ix.ListTasks("in-progress", "")
 	backlog := ix.ListTasks("backlog", "")
@@ -85,6 +92,7 @@ func Digest(ix Tasks, publicURL string, now time.Time, window time.Duration) Mes
 	open := len(inprog) + len(backlog)
 
 	d := digestData{
+		Note:     note,
 		Date:     now.Format("Monday, 2 January"),
 		VaultURL: base,
 		Every:    humanDuration(window),
@@ -162,6 +170,9 @@ func section(label, kind string, entries []vault.Entry, base string, now time.Ti
 func digestText(d digestData) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n\n", d.Headline, d.Summary)
+	if d.Note != "" {
+		fmt.Fprintf(&b, "%s\n\n", d.Note)
+	}
 	for _, s := range d.Sections {
 		fmt.Fprintf(&b, "%s (%d)\n", s.Label, s.Total)
 		for _, t := range s.Tasks {

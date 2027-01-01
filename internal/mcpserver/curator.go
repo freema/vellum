@@ -59,6 +59,16 @@ type inboxStaleIn struct {
 }
 
 func registerCuratorTools(s *mcp.Server, d Deps) {
+	hygiene := d.Hygiene
+	if hygiene == nil {
+		hygiene = vault.NewHygiene()
+	}
+	mcp.AddTool(s, readTool("curator_report", "Curator report",
+		"What needs tidying in the vault, counted, with the first few of each: possible secrets, broken links, similar notes, notes that name another without linking it, tasks with an odd status or an expired claim, done tasks not archived, open TODO and (ověřit) markers, untagged and unlinked notes, tags written several ways. Nothing is changed; fix what you can with the write tools.",
+	), func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, vault.CuratorReport, error) {
+		return nil, vault.BuildCuratorReport(d.Index, hygiene, d.Structure, time.Now()), nil
+	})
+
 	mcp.AddTool(s, readTool("suggest_location", "Suggest location",
 		"Rank existing vault folders for new content by tag overlap and by words shared with the folder description. Returns candidates with reasons and descriptions; the agent decides.",
 	), func(ctx context.Context, req *mcp.CallToolRequest, in suggestLocationIn) (*mcp.CallToolResult, suggestLocationOut, error) {

@@ -579,7 +579,7 @@ func TestCuratorReport(t *testing.T) {
 	if err := json.Unmarshal(act, &log); err != nil {
 		t.Fatal(err)
 	}
-	if len(log.Events) != 1 || log.Events[0].Pending || !strings.Contains(log.Events[0].Detail, "tag groups to merge") {
+	if len(log.Events) != 1 || log.Events[0].Pending || !strings.Contains(log.Events[0].Detail, "2 tags written several ways") {
 		t.Errorf("curator log = %+v", log.Events)
 	}
 	if log.Curator.Report == nil || log.Curator.Report.Notes == 0 {

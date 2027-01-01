@@ -51,6 +51,7 @@
 <tr><td class="card" style="background:#FFFFFF;border:1px solid #E8E2D8;border-radius:10px;padding:30px 32px;">
   <div class="ink headline" style="font-family:'Newsreader',Georgia,'Times New Roman',serif;font-size:30px;font-weight:500;line-height:1.2;color:#2A2622;">{{.Headline}}</div>
   <div class="muted" style="padding-top:6px;font-family:'Inter',-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;color:#7A7266;">{{.Summary}}</div>
+  {{if .Note}}<div class="muted" style="padding-top:10px;font-family:'Inter',-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:13px;line-height:1.5;color:#7A7266;">{{.Note}}</div>{{end}}
 
   {{range $s := .Sections}}
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">

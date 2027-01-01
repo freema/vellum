@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/freema/vellum/internal/activity"
 	"github.com/freema/vellum/internal/agent"
@@ -34,6 +35,11 @@ type API struct {
 
 	// Profiles holds what agents said about themselves. Optional.
 	Profiles *agent.Profiles
+
+	// Hygiene is the curator's note scanner, shared with the MCP tools so
+	// both use one cache. Created on first use when nil.
+	Hygiene     *vault.Hygiene
+	hygieneOnce sync.Once
 
 	// progress caches the parsed Progress lines of task notes for
 	// /api/agents/messages, which the workspace polls.
@@ -87,6 +93,7 @@ func (a *API) routes(mux *http.ServeMux) {
 		mux.HandleFunc("GET /api/activity", a.handleActivity)
 		mux.HandleFunc("GET /api/notifications", a.handleNotifications)
 		mux.HandleFunc("POST /api/curator/run", a.handleCuratorRun)
+		mux.HandleFunc("POST /api/curator/fix", a.handleCuratorFix)
 	}
 }
 

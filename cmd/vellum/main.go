@@ -172,6 +172,9 @@ func main() {
 		}
 	}
 
+	// One scanner for the curator's report, whoever asks for it.
+	hygiene := vault.NewHygiene()
+
 	mcpSrv := mcpserver.New(mcpserver.Deps{
 		Vault:    v,
 		Index:    index,
@@ -189,6 +192,7 @@ func main() {
 		// Handing work between agents needs to know who is calling, which
 		// only the HTTP server does.
 		Handoff:  !opts.stdio,
+		Hygiene:  hygiene,
 		Profiles: profiles,
 		SetWhere: recorder.SetWhere,
 		Connected: func() []string {
@@ -264,6 +268,7 @@ func main() {
 		Structure: structure,
 		Activity:  recorder,
 		Profiles:  profiles,
+		Hygiene:   hygiene,
 		Endpoint:  strings.TrimRight(cfg.IssuerURL, "/") + "/mcp",
 		Curator:   cfg.Curator,
 		Shares:    shares,
@@ -297,7 +302,18 @@ func main() {
 		ncfg := notify.FromEnv(cfg.IssuerURL)
 		if ncfg.Valid() {
 			logger.Info("smtp digest enabled", "interval", ncfg.Interval.String(), "to", ncfg.To)
-			go notify.New(ncfg, index, logger).Loop(notifyCtx)
+			notifier := notify.New(ncfg, index, logger)
+			if cfg.Curator {
+				// The daily look of the curator: counts only, no note names.
+				notifier.Note = func() string {
+					r := vault.BuildCuratorReport(index, hygiene, structure, time.Now())
+					if r.Findings == 0 {
+						return ""
+					}
+					return "Curator: " + r.Summary() + "."
+				}
+			}
+			go notifier.Loop(notifyCtx)
 		} else {
 			logger.Warn("VELLUM_NOTIFY is on but SMTP is not fully configured — digest disabled (need SMTP_HOST, SMTP_FROM, SMTP_TO)")
 		}

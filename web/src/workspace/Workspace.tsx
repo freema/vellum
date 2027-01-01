@@ -1,4 +1,4 @@
-import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ApiClient,
@@ -17,6 +17,7 @@ import {
   type AgentMessage,
   type AgentsData,
   type ConnectionsData,
+  type CuratorFix,
   type CuratorReport,
   type ActivityData,
   type ActivityEvent,
@@ -649,6 +650,32 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
       if (!(err instanceof AuthError)) showToast('Curator run failed', 'danger')
     }
   }, [api, activityFilter, showToast])
+  const [curatorFixing, setCuratorFixing] = useState(false)
+  const fixCurator = useCallback(
+    async (fix: CuratorFix, done: string) => {
+      if (
+        fix.action === 'merge-tags' &&
+        !window.confirm(`Retag every note that has #${fix.from.join(', #')} with #${fix.tag}?`)
+      )
+        return
+      setCuratorFixing(true)
+      try {
+        const r = await api.curatorFix(fix)
+        const inline = r.inline?.length ?? 0
+        if (r.existing) showToast('That task is already open')
+        else showToast(
+          inline > 0 ? `${done}. ${inline} note${inline === 1 ? ' keeps' : 's keep'} the old hashtag in the text` : done,
+        )
+        setActivityData(await api.activity(activityFilter))
+        void refresh()
+      } catch (err) {
+        if (!(err instanceof AuthError)) showToast('That did not work', 'danger')
+      } finally {
+        setCuratorFixing(false)
+      }
+    },
+    [api, activityFilter, showToast, refresh],
+  )
   const changeActivityFilter = useCallback(
     (f: 'all' | 'mcp' | 'curator' | 'errors') => {
       setActivityFilter(f)
@@ -1372,6 +1399,9 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           onSearch={setActivitySearch}
           onFilter={changeActivityFilter}
           onRunCurator={runCurator}
+          agents={(agentsData?.agents ?? []).map((a) => a.name).filter((n) => n !== 'owner' && n !== 'curator')}
+          fixing={curatorFixing}
+          onFix={fixCurator}
           onClose={() => setActivityOpen(false)}
           onOpenNote={(path) => {
             setActivityOpen(false)
@@ -4444,42 +4474,278 @@ function NotificationsPopover({
 // ---------------------------------------------------------------- activity / curator
 
 /** The curator's report: each finding opens to the notes or tags it means. */
-function CuratorFindings({ report, onOpenNote }: { report: CuratorReport; onOpenNote: (path: string) => void }) {
-  const notes: [string, string, CuratorReport['untagged']][] = [
+/** One group of the curator's report: the count, what it means, the items. */
+function CuratorGroup({
+  n,
+  label,
+  hint,
+  tone,
+  total,
+  shown,
+  children,
+}: {
+  n: number
+  label: string
+  hint: string
+  tone?: 'warn' | 'info'
+  total?: number
+  shown?: number
+  children?: ReactNode
+}) {
+  const cls = n === 0 || tone === 'info' ? ' ws-curator__n--ok' : tone === 'warn' ? ' ws-curator__n--warn' : ''
+  const rest = (total ?? n) - (shown ?? n)
+  return (
+    <details className="ws-curator__finding">
+      <summary title={hint}>
+        <span className={`ws-curator__n${cls}`}>{n}</span>
+        <span className="ws-curator__label">{label}</span>
+      </summary>
+      <div className="ws-curator__hint">{n === 0 ? 'Nothing to do here.' : hint}</div>
+      {children}
+      {rest > 0 && <div className="ws-curator__more">and {rest} more</div>}
+    </details>
+  )
+}
+
+function CuratorFindings({
+  report,
+  agents,
+  busy,
+  onOpenNote,
+  onFix,
+}: {
+  report: CuratorReport
+  /** Names a finding can be handed to. */
+  agents: string[]
+  busy: boolean
+  onOpenNote: (path: string) => void
+  onFix: (fix: CuratorFix, done: string) => void
+}) {
+  const [agent, setAgent] = useState('')
+  const to = agents.includes(agent) ? agent : (agents[0] ?? '')
+  const note = (path: string, title: string) => (
+    <button className="ws-curator__note" onClick={() => onOpenNote(path)} title={path}>
+      {title || path}
+    </button>
+  )
+  const act = (label: string, fix: CuratorFix, done: string, title?: string) => (
+    <button className="ws-curator__act" disabled={busy} onClick={() => onFix(fix, done)} title={title}>
+      {label}
+    </button>
+  )
+  // Findings that need reading and a decision go to an agent as a task.
+  const hand = (title: string, detail: string, paths: string[]) =>
+    to ? act(`Hand to @${to}`, { action: 'handoff', agent: to, title, detail, paths }, `Task handed to @${to}`) : null
+  const stem = (p: string) => p.replace(/\.md$/, '').split('/').pop() ?? p
+  const plain: [string, string, CuratorReport['untagged']][] = [
     ['Notes without a tag', 'Agents find them by search only.', report.untagged],
     ['Notes with no links', 'Nothing points to them and they point nowhere.', report.orphans],
     ['Stale in the inbox', 'Untouched for two weeks: file or delete.', report.staleInbox],
     ['Folders without a description', 'An _index.md tells agents what the folder is for.', report.undescribedFolders],
   ]
+  const skipped = (k: string) => report.skipped?.includes(k)
   return (
     <div className="ws-curator__report">
-      {notes.map(([label, hint, f]) => (
-        <details key={label} className="ws-curator__finding">
-          <summary title={hint}>
-            <span className={`ws-curator__n${f.count === 0 ? ' ws-curator__n--ok' : ''}`}>{f.count}</span>
-            <span className="ws-curator__label">{label}</span>
-          </summary>
-          <div className="ws-curator__hint">{f.count === 0 ? 'Nothing to do here.' : hint}</div>
-          {f.sample.map((n) => (
-            <button key={n.path} className="ws-curator__note" onClick={() => onOpenNote(n.path)} title={n.path}>
-              {n.title || n.path}
-            </button>
+      {agents.length > 1 && (
+        <label className="ws-curator__agent">
+          Hand findings to
+          <select value={to} onChange={(e) => setAgent(e.target.value)}>
+            {agents.map((a) => (
+              <option key={a} value={a}>
+                @{a}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <CuratorGroup
+        n={report.secrets.count}
+        shown={report.secrets.sample.length}
+        tone="warn"
+        label="Notes that may hold a secret"
+        hint="A password, token or key in a note is readable by every agent. Keep only a pointer to where it lives."
+      >
+        {report.secrets.sample.map((f) => (
+          <div key={f.path} className="ws-curator__row">
+            {note(f.path, f.title)}
+            <span className="ws-curator__detail">
+              line {f.line}: {f.text}
+              {f.count > 1 ? ` (+${f.count - 1})` : ''}
+            </span>
+            <div className="ws-curator__acts">
+              {hand(
+                `Move secrets out of ${f.title || stem(f.path)}`,
+                `The curator found ${f.count} line(s) that look like a secret, the first on line ${f.line}. Replace each value with a pointer to where it is kept, and tell the owner to rotate it.`,
+                [f.path],
+              )}
+            </div>
+          </div>
+        ))}
+      </CuratorGroup>
+      <CuratorGroup
+        n={report.brokenLinks.count}
+        shown={report.brokenLinks.sample.length}
+        label="Links to notes that do not exist"
+        hint="Usually left behind by a rename."
+      >
+        {report.brokenLinks.sample.map((f) => (
+          <div key={f.path + f.link} className="ws-curator__row">
+            {note(f.path, f.title)}
+            <span className="ws-curator__detail">[[{f.link}]]</span>
+            <div className="ws-curator__acts">
+              {f.suggest &&
+                act(
+                  `Point to ${stem(f.suggest)}`,
+                  {
+                    action: 'fix-link',
+                    path: f.path,
+                    link: f.link,
+                    to: f.suggest,
+                  },
+                  'Link fixed',
+                  f.suggest,
+                )}
+              {act(
+                'Remove link',
+                { action: 'remove-link', path: f.path, link: f.link },
+                'Link removed',
+                'The text stays, the link goes',
+              )}
+            </div>
+          </div>
+        ))}
+      </CuratorGroup>
+      <CuratorGroup
+        n={report.unknownStatus.count}
+        shown={report.unknownStatus.sample.length}
+        label="Tasks with a status vellum does not know"
+        hint="They fall out of every task filter. The statuses are backlog, in-progress and done."
+      >
+        {report.unknownStatus.sample.map((f) => (
+          <div key={f.path} className="ws-curator__row">
+            {note(f.path, f.title)}
+            <span className="ws-curator__detail">{f.status ? `status: ${f.status}` : 'no status'}</span>
+            <div className="ws-curator__acts">
+              {(['backlog', 'in-progress', 'done'] as const).map((st) => (
+                <Fragment key={st}>
+                  {act(`Set ${st}`, { action: 'set-status', path: f.path, status: st }, `Status set to ${st}`)}
+                </Fragment>
+              ))}
+            </div>
+          </div>
+        ))}
+      </CuratorGroup>
+      <CuratorGroup
+        n={report.abandoned.count}
+        shown={report.abandoned.sample.length}
+        label="Work an agent left behind"
+        hint="In progress, but the agent's claim ran out and nobody took the task over."
+      >
+        {report.abandoned.sample.map((f) => (
+          <div key={f.path} className="ws-curator__row">
+            {note(f.path, f.title)}
+            <span className="ws-curator__detail">was @{f.detail}</span>
+            <div className="ws-curator__acts">
+              {act(
+                'Back to backlog',
+                { action: 'set-status', path: f.path, status: 'backlog' },
+                'Moved back to backlog',
+              )}
+            </div>
+          </div>
+        ))}
+      </CuratorGroup>
+      <CuratorGroup
+        n={report.doneLingering.count}
+        shown={report.doneLingering.sample.length}
+        label="Done tasks not archived"
+        hint="Done and untouched for a month."
+      >
+        {report.doneLingering.sample.map((f) => (
+          <div key={f.path} className="ws-curator__row">
+            {note(f.path, f.title)}
+            <span className="ws-curator__detail">{f.detail}</span>
+            <div className="ws-curator__acts">
+              {act('Archive', { action: 'archive', path: f.path }, 'Moved to the archive')}
+            </div>
+          </div>
+        ))}
+      </CuratorGroup>
+      {!skipped('similar') && (
+        <CuratorGroup
+          n={report.similar.count}
+          shown={report.similar.sample.length}
+          label="Notes that say nearly the same"
+          hint="Most of their text is shared. Keep one, or say in each how they differ."
+        >
+          {report.similar.sample.map((f) => (
+            <div key={f.a + f.b} className="ws-curator__row">
+              {note(f.a, f.aTitle)}
+              {note(f.b, f.bTitle)}
+              <span className="ws-curator__detail">{f.percent}% the same</span>
+              <div className="ws-curator__acts">
+                {hand(
+                  `Merge ${f.aTitle || stem(f.a)} and ${f.bTitle || stem(f.b)}`,
+                  `These two notes share ${f.percent}% of their text. Keep one note with everything that is still true, and fix the links that pointed at the other. Do not delete a note without the owner's word: move the leftover to the archive.`,
+                  [f.a, f.b],
+                )}
+              </div>
+            </div>
           ))}
-          {f.count > f.sample.length && <div className="ws-curator__more">and {f.count - f.sample.length} more</div>}
-        </details>
+        </CuratorGroup>
+      )}
+      {!skipped('missingLinks') && (
+        <CuratorGroup
+          n={report.missingLinks.count}
+          shown={report.missingLinks.sample.length}
+          label="Notes that name another without linking it"
+          hint="The title of one note appears in the text of the other."
+        >
+          {report.missingLinks.sample.map((f) => (
+            <div key={f.path + f.target} className="ws-curator__row">
+              {note(f.path, f.title)}
+              <span className="ws-curator__detail">mentions</span>
+              {note(f.target, f.targetTitle)}
+              <div className="ws-curator__acts">
+                {act(
+                  'Add link',
+                  { action: 'add-link', path: f.path, target: f.target },
+                  'Link added under Related',
+                  'Adds it under a Related heading',
+                )}
+              </div>
+            </div>
+          ))}
+        </CuratorGroup>
+      )}
+      <CuratorGroup
+        n={report.markers.count}
+        shown={report.markers.sample.length}
+        label="Notes with an open question"
+        hint="TODO, FIXME or (ověřit) left in the text."
+      >
+        {report.markers.sample.map((f) => (
+          <div key={f.path} className="ws-curator__row">
+            {note(f.path, f.title)}
+            <span className="ws-curator__detail">
+              {f.text}
+              {f.count > 1 ? ` (+${f.count - 1})` : ''}
+            </span>
+          </div>
+        ))}
+      </CuratorGroup>
+      {plain.map(([label, hint, f]) => (
+        <CuratorGroup key={label} n={f.count} shown={f.sample.length} label={label} hint={hint}>
+          {f.sample.map((n) => (
+            <Fragment key={n.path}>{note(n.path, n.title)}</Fragment>
+          ))}
+        </CuratorGroup>
       ))}
-      <details className="ws-curator__finding">
-        <summary title="Tags that look like one tag written several ways">
-          <span className={`ws-curator__n${report.tags.variants.length === 0 ? ' ws-curator__n--ok' : ''}`}>
-            {report.tags.variants.length}
-          </span>
-          <span className="ws-curator__label">Tags written several ways</span>
-        </summary>
-        <div className="ws-curator__hint">
-          {report.tags.variants.length === 0
-            ? 'No look-alike tags.'
-            : 'Keep the first spelling and retag the notes that use the others.'}
-        </div>
+      <CuratorGroup
+        n={report.tags.variants.length}
+        label="Tags written several ways"
+        hint="Merging retags the notes' frontmatter. Hashtags inside the text stay as they are."
+      >
         {report.tags.variants.map((g) => (
           <div key={g[0].tag} className="ws-curator__tags">
             {g.map((t, i) => (
@@ -4487,19 +4753,24 @@ function CuratorFindings({ report, onOpenNote }: { report: CuratorReport; onOpen
                 #{t.tag} <span className="ws-curator__tag-n">{t.count}</span>
               </span>
             ))}
+            {act(
+              `Merge into #${g[0].tag}`,
+              {
+                action: 'merge-tags',
+                from: g.slice(1).map((t) => t.tag),
+                tag: g[0].tag,
+              },
+              `Merged into #${g[0].tag}`,
+            )}
           </div>
         ))}
-      </details>
-      <details className="ws-curator__finding">
-        <summary title="Tags on a single note">
-          <span className="ws-curator__n ws-curator__n--ok">{report.tags.usedOnce}</span>
-          <span className="ws-curator__label">
-            of {report.tags.total} tags are on one note only
-          </span>
-        </summary>
-        <div className="ws-curator__hint">
-          A tag on one note finds nothing a search would not. Worth keeping only where more notes will follow.
-        </div>
+      </CuratorGroup>
+      <CuratorGroup
+        n={report.tags.usedOnce}
+        tone="info"
+        label={`of ${report.tags.total} tags are on one note only`}
+        hint="A tag on one note finds nothing a search would not. Worth keeping only where more notes will follow."
+      >
         <div className="ws-curator__tags">
           {report.tags.once.map((t) => (
             <span key={t} className="ws-curator__tag">
@@ -4510,7 +4781,12 @@ function CuratorFindings({ report, onOpenNote }: { report: CuratorReport; onOpen
             <span className="ws-curator__more">and {report.tags.usedOnce - report.tags.once.length} more</span>
           )}
         </div>
-      </details>
+      </CuratorGroup>
+      {report.skipped && report.skipped.length > 0 && (
+        <div className="ws-curator__more">
+          Similar notes and unlinked mentions are not checked in a vault this large.
+        </div>
+      )}
     </div>
   )
 }
@@ -4606,10 +4882,16 @@ function ActivityDrawer({
   onSearch,
   onFilter,
   onRunCurator,
+  agents,
+  fixing,
+  onFix,
   onClose,
   onOpenNote,
   showToast,
 }: {
+  agents: string[]
+  fixing: boolean
+  onFix: (fix: CuratorFix, done: string) => void
   data: ActivityData | null
   filter: 'all' | 'mcp' | 'curator' | 'errors'
   totalNotes: number
@@ -4681,7 +4963,15 @@ function ActivityDrawer({
               <span className="ws-curator__mid-dot">·</span>
               <span>{cur?.watching ?? totalNotes} notes</span>
             </div>
-            {cur?.report && <CuratorFindings report={cur.report} onOpenNote={onOpenNote} />}
+            {cur?.report && (
+              <CuratorFindings
+                report={cur.report}
+                agents={agents}
+                busy={fixing}
+                onOpenNote={onOpenNote}
+                onFix={onFix}
+              />
+            )}
           </div>
           <div className="ws-activity__search">
             <Icon name="search" size={14} className="ws-activity__search-icon" />

@@ -164,6 +164,10 @@ type Notifier struct {
 	tasks  Tasks
 	cfg    Config
 	log    *slog.Logger
+
+	// Note, when set, adds one line to every digest. It must name no note:
+	// mail is a less guarded place than the vault.
+	Note func() string
 }
 
 // New builds a Notifier that mails via SMTP using cfg.
@@ -193,7 +197,11 @@ func (n *Notifier) Loop(ctx context.Context) {
 // SendDigest builds and sends one digest now. Tasks done within the last
 // interval are listed as well.
 func (n *Notifier) SendDigest() {
-	msg := Digest(n.tasks, n.cfg.PublicURL, time.Now(), n.cfg.Interval)
+	note := ""
+	if n.Note != nil {
+		note = n.Note()
+	}
+	msg := DigestWithNote(n.tasks, n.cfg.PublicURL, time.Now(), n.cfg.Interval, note)
 	if err := n.mailer.Send(msg); err != nil {
 		if n.log != nil {
 			n.log.Error("digest send failed", "error", err)

@@ -136,6 +136,7 @@ func TestToolAnnotationsAndTitles(t *testing.T) {
 		"suggest_location": true, "suggest_tags": true, "suggest_links": true,
 		"find_untagged": true, "find_orphans": true, "find_inbox_stale": true,
 		"find_undescribed_folders": true,
+		"curator_report":           true,
 	}
 	// Destructive = can discard existing note content; metadata-only,
 	// reversible edits (tags, status, move) stay non-destructive.
