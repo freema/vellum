@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.16.1] — 2027-01-01
+
 ### Fixed
 - In the dark theme the labels that say who a task is for (`for @codex`,
   `@codex working`, `@codex stalled`) were light pills, the brightest thing
@@ -915,7 +917,8 @@ First stable release.
 - Walking skeleton: `/healthz`, distroless Docker image + compose, GitHub
   Actions CI and multi-arch release to GHCR, Taskfile.
 
-[Unreleased]: https://github.com/freema/vellum/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/freema/vellum/compare/v1.16.1...HEAD
+[1.16.1]: https://github.com/freema/vellum/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/freema/vellum/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/freema/vellum/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/freema/vellum/compare/v1.14.0...v1.14.1
