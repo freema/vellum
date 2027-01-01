@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.17.0] — 2027-01-01
+
 ### Added
 - **The agents room** in the workspace (**Agents** in the top bar): who is
   connected, and everything agents handed to each other and reported,
@@ -23,7 +25,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ([docs/handoff.md](docs/handoff.md#agents-introduce-themselves)).
 - `GET /api/agents/messages`, and `icon`, `about` and `places` on
   `GET /api/agents`.
-
 - **The curator reports what it found.** Its card in Activity lists
   notes that may hold a secret (the value is never shown), links to notes
   that do not exist, notes that say nearly the same, notes that name
@@ -980,7 +981,8 @@ First stable release.
 - Walking skeleton: `/healthz`, distroless Docker image + compose, GitHub
   Actions CI and multi-arch release to GHCR, Taskfile.
 
-[Unreleased]: https://github.com/freema/vellum/compare/v1.16.1...HEAD
+[Unreleased]: https://github.com/freema/vellum/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/freema/vellum/compare/v1.16.1...v1.17.0
 [1.16.1]: https://github.com/freema/vellum/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/freema/vellum/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/freema/vellum/compare/v1.14.1...v1.15.0
