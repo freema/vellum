@@ -70,7 +70,7 @@ tasks:
         echo "MCP Inspector → http://localhost:6274"
         echo "Transport : stdio (spawns 'vellum --mcp-stdio', no OAuth needed)"
         echo "Vault     : $VELLUM_VAULT_PATH"
-        echo "Tools     : 17 core + 7 curator (VELLUM_CURATOR=on)"
+        echo "Tools     : 17 core + 7 curator (VELLUM_CURATOR=on); the 3 handoff tools are HTTP only"
         echo ""
         npx -y @modelcontextprotocol/inspector go run -ldflags "{{.LDFLAGS}}" ./cmd/vellum --mcp-stdio
 

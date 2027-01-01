@@ -12,7 +12,7 @@ func TestStateFileSurvivesRestart(t *testing.T) {
 
 	p1 := newTestProvider(t, withState)
 	reg := p1.registerClient("Claude", []string{"https://claude.ai/cb"}, true)
-	access, refresh, _, err := p1.grantDirect("vellum", Scopes)
+	access, refresh, _, err := p1.grantDirect("vellum", Scopes, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestStateFileSurvivesRestart(t *testing.T) {
 
 func TestNoStateFileStaysInMemory(t *testing.T) {
 	p1 := newTestProvider(t)
-	access, _, _, _ := p1.grantDirect("vellum", Scopes)
+	access, _, _, _ := p1.grantDirect("vellum", Scopes, "")
 	p2 := newTestProvider(t)
 	if _, err := p2.VerifyAccessToken(access); err == nil {
 		t.Fatal("token survived without a state file")

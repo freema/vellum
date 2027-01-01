@@ -26,7 +26,7 @@ or a small team.
 - **Structure is a feature.** `inbox/`, `projects/`, `archive/`, not a
   pile of files. Unfiled notes land in the inbox, and a folder can say
   what it is for in an `_index.md` note.
-- **Small MCP tool surface** (17 tools) and lean answers: agents read an
+- **Small MCP tool surface** (17 tools, 20 on the HTTP server) and lean answers: agents read an
   outline, a section or a page of hits instead of whole notes, so less
   context is burned.
 - **Sharing is a link, not an export.** Any note can become a read-only
@@ -269,7 +269,8 @@ enter `vellum` as client ID and your secret there and approve with one click.
 `list_notes`, `read_note`, `read_notes`, `write_note`, `patch_note`,
 `replace_in_note`, `append_to_note`, `prepend_to_note`, `delete_note`,
 `move_note`, `search_notes`, `list_tags`, `add_tags`, `remove_tags`,
-`get_backlinks`, `set_status`, `list_tasks`, plus, with
+`get_backlinks`, `set_status`, `list_tasks`, plus, on the HTTP server:
+`whoami`, `handoff_task`, `claim_task`, with
 `VELLUM_CURATOR=on`: `suggest_location`, `suggest_tags`, `suggest_links`,
 `find_untagged`, `find_orphans`, `find_inbox_stale`,
 `find_undescribed_folders`, and with `VELLUM_SHARING=on`: `share_note`,
@@ -372,6 +373,12 @@ costs): [docs/sharing.md](docs/sharing.md).
   done` in the frontmatter. `set_status` edits just those lines; the UI and
   `list_tasks` filter by state and project. Notes without a type are
   `knowledge`.
+- **Handing work between agents**: each connection has a name (`claude`,
+  `codex`), given on the consent screen. `handoff_task` gives a task note to
+  another agent, `claim_task` marks it as being worked on and logs progress
+  in the note, and `vellum watch -agent codex -exec '…'` starts an agent
+  when a task arrives. Who holds what shows in the workspace. See
+  [docs/handoff.md](docs/handoff.md).
 - **Curator** (`VELLUM_CURATOR=on`, default off): deterministic context
   tools: folder suggestions by tag and description overlap, tag vocabulary
   for a note, link candidates, untagged/orphaned/stale-inbox lists, folders
@@ -396,6 +403,7 @@ works the same as `vellum mcp`.
 | `PORT` | `8080` | HTTP listen port |
 | `VELLUM_VAULT_PATH` | `./vault` | Vault directory (Docker: `/vault`). Only HTTP mode falls back to `./vault` |
 | `VELLUM_RESCAN` | `5s` | How often the index checks the disk for notes changed outside vellum (a duration or seconds; `off` disables) |
+| `VELLUM_CLAIM_TTL` | `1h` | How long a task claimed by an agent stays held without another `claim_task` call ([handoff](docs/handoff.md)) |
 | `VELLUM_CONTEXT_FILE` | `_index.md` | File name of folder description notes (in the vault root: the vault's description) |
 | `AUTH_ENABLED` | `false` | OAuth 2.1 with a single client secret, **required for anything public** |
 | `VELLUM_CLIENT_ID` | `vellum` | OAuth client id |

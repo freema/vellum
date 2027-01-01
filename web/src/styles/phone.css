@@ -660,3 +660,12 @@
   .ws-toolbar { top: 0; }
   .ws-move-menu { max-height: calc(100dvh - 16px); }
 }
+
+/* who holds a task, agents in the connections drawer */
+@media (max-width: 760px) {
+  .ws-who { font-size: 12px; }
+  .ws-who--small { font-size: 11.5px; }
+  .ws-agent-task { min-height: 44px; }
+  .ws-agent-task__title { font-size: 16px; }
+  .ws-agent-task__state { font-size: 11.5px; }
+}

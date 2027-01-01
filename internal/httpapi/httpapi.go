@@ -68,6 +68,13 @@ func NewRouter(version string, opts Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz(version, opts.Auth != nil))
 	guard := func(h http.Handler) http.Handler {
+		// Innermost: by then the bearer check has put the token into the
+		// request context, which is where the agent name comes from.
+		var names TokenNamer
+		if opts.Auth != nil {
+			names = opts.Auth // a nil *auth.Provider would be a non-nil interface
+		}
+		h = withAgent(names, h)
 		if opts.Auth != nil {
 			h = opts.Auth.RequireBearer(h)
 		} else {

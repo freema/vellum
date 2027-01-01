@@ -32,6 +32,8 @@ Usage:
   vellum [flags]                serve the web UI, REST API and MCP over HTTP
   vellum mcp [flags] <vault>    serve MCP over stdio for a local client, e.g.
                                 claude mcp add vellum -- vellum mcp ~/notes
+  vellum watch -agent <name>    wait for tasks handed to an agent on a running
+                                server (vellum watch -h)
 
 The vault folder comes from the <vault> argument or -vault, then from
 VELLUM_VAULT_PATH. HTTP mode falls back to ./vault and creates it if needed.

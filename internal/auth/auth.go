@@ -66,6 +66,11 @@ type TokenInfo struct {
 	ClientID  string
 	Scopes    []string
 	ExpiresAt time.Time
+	// Agent is the name this connection acts under (agent.Valid), given on
+	// the consent screen or with the client_credentials grant. It travels
+	// with the grant: a refreshed token keeps it. Empty for the owner's own
+	// tokens that did not ask for a name.
+	Agent string
 }
 
 // Authenticator verifies bearer tokens. It is an interface so a future team
@@ -83,12 +88,14 @@ type codeData struct {
 	challenge   string // PKCE S256 challenge
 	scopes      []string
 	resource    string
+	agent       string
 	createdAt   time.Time
 }
 
 type refreshData struct {
 	clientID  string
 	scopes    []string
+	agent     string
 	expiresAt time.Time
 }
 
@@ -352,7 +359,7 @@ func (p *Provider) secretEqualsFor(reg *clientReg, secret string) bool {
 }
 
 // issueCode stores a fresh single-use authorization code.
-func (p *Provider) issueCode(clientID, redirectURI, challenge, resource string, scopes []string) string {
+func (p *Provider) issueCode(clientID, redirectURI, challenge, resource, agent string, scopes []string) string {
 	code := randomToken()
 	p.mu.Lock()
 	p.codes[code] = &codeData{
@@ -361,6 +368,7 @@ func (p *Provider) issueCode(clientID, redirectURI, challenge, resource string, 
 		challenge:   challenge,
 		scopes:      scopes,
 		resource:    resource,
+		agent:       agent,
 		createdAt:   time.Now(),
 	}
 	p.mu.Unlock()
@@ -395,7 +403,7 @@ func (p *Provider) exchangeCode(clientID, code, verifier, redirectURI string) (a
 	if len(scopes) == 0 {
 		scopes = Scopes
 	}
-	access, refresh = p.issueTokensLocked(clientID, scopes)
+	access, refresh = p.issueTokensLocked(clientID, scopes, data.agent)
 	return access, refresh, scopes, nil
 }
 
@@ -420,11 +428,11 @@ func (p *Provider) exchangeRefresh(clientID, token string, requested []string) (
 	if len(requested) > 0 {
 		scopes = requested
 	}
-	access, refresh = p.issueTokensLocked(clientID, scopes)
+	access, refresh = p.issueTokensLocked(clientID, scopes, data.agent)
 	return access, refresh, scopes, nil
 }
 
-func (p *Provider) issueTokensLocked(clientID string, scopes []string) (access, refresh string) {
+func (p *Provider) issueTokensLocked(clientID string, scopes []string, agent string) (access, refresh string) {
 	access, refresh = randomToken(), randomToken()
 	now := time.Now()
 	p.tokens[access] = &TokenInfo{
@@ -432,10 +440,12 @@ func (p *Provider) issueTokensLocked(clientID string, scopes []string) (access, 
 		ClientID:  clientID,
 		Scopes:    scopes,
 		ExpiresAt: now.Add(AccessTokenTTL),
+		Agent:     agent,
 	}
 	p.refresh[refresh] = &refreshData{
 		clientID:  clientID,
 		scopes:    scopes,
+		agent:     agent,
 		expiresAt: now.Add(RefreshTokenTTL),
 	}
 	p.saveLocked()
@@ -443,11 +453,12 @@ func (p *Provider) issueTokensLocked(clientID string, scopes []string) (access, 
 }
 
 // grantDirect issues a token pair for the client_credentials grant. The
-// caller must have authenticated the client secret already.
-func (p *Provider) grantDirect(clientID string, scopes []string) (access, refresh string, granted []string, err error) {
+// caller must have authenticated the client secret already. agent is the
+// name the holder of the secret asked to act under, "" for none.
+func (p *Provider) grantDirect(clientID string, scopes []string, agent string) (access, refresh string, granted []string, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	access, refresh = p.issueTokensLocked(clientID, scopes)
+	access, refresh = p.issueTokensLocked(clientID, scopes, agent)
 	return access, refresh, scopes, nil
 }
 
@@ -471,6 +482,22 @@ func (p *Provider) revokeToken(token string) {
 	delete(p.refresh, token)
 	p.saveLocked()
 	p.mu.Unlock()
+}
+
+// AgentOf names the caller behind a verified token: the name bound to the
+// token; for a token without one, "" when it belongs to the configured
+// confidential client (the owner) and otherwise the slug of the name the
+// client registered with. That last case is a connection approved before
+// names existed: it is some agent, not the owner.
+func (p *Provider) AgentOf(info *TokenInfo) string {
+	if info.Agent != "" || info.ClientID == p.cfg.ClientID {
+		return info.Agent
+	}
+	if reg, ok := p.lookupClient(info.ClientID); ok {
+		name, _ := consentAgent(reg, "")
+		return name
+	}
+	return "agent"
 }
 
 // IsSecretClient reports whether clientID is the configured confidential

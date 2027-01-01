@@ -115,6 +115,21 @@ The consent page cannot be framed (`X-Frame-Options: DENY`,
 secret. There is no cookie session to ride a CSRF on, and a cross-site form
 cannot supply a secret it does not know.
 
+## Agent names are labels, not accounts
+
+Each connection carries an agent name (`claude`, `codex`), used to hand
+tasks over ([handoff.md](handoff.md)). With auth on, the name is typed by
+whoever approves the connection, bound to the token, and cannot be changed
+by the client: the `X-Vellum-Agent` header and the `agent` query parameter
+are overwritten with the token's name before any tool sees them. With auth
+off, clients name themselves and nothing is verified.
+
+A name does not restrict anything. Every connected agent can read and write
+the whole vault, including another agent's tasks and the `assignee` and
+`claimed_by` lines themselves, through the ordinary write tools. The
+handoff tools keep cooperating agents out of each other's way; they are not
+a defence against one that misbehaves.
+
 ## What theft of the client secret means
 
 The secret is the single access key. Whoever holds it can complete the

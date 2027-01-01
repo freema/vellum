@@ -67,7 +67,13 @@ func (v *Vault) SetStatus(path, status, expectedHash string) error {
 
 	var data string
 	if prefix := note.Content[:len(note.Content)-len(note.Body)]; prefix != "" {
-		data = patchFrontmatterBlock(prefix, status) + note.Body
+		block := patchFrontmatterBlock(prefix, status)
+		if status != StatusInProgress {
+			// Nobody is working on a task that is back in the backlog or
+			// done, so a claim (handoff.go) does not outlive the status.
+			block = setFrontmatterFields(block, nil, []string{FieldClaimedBy, FieldClaimedAt})
+		}
+		data = block + note.Body
 	} else {
 		data = "---\ntype: task\nstatus: " + status + "\n---\n" + note.Content
 	}

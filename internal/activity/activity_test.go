@@ -104,3 +104,42 @@ func TestEventsFilterAndRingCap(t *testing.T) {
 		t.Errorf("ring not capped: %d, want %d", got, maxEvents)
 	}
 }
+
+func TestAgentsAreTrackedApartFromSessions(t *testing.T) {
+	r := New()
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	r.now = func() time.Time { return now }
+
+	// Two agents behind one session key (auth off: the key is the address).
+	r.Touch("sk-1", "", "Claude Code", "CLI", "whoami")
+	r.SetAgent("sk-1", "claude")
+	r.SeenAgent("claude")
+	now = now.Add(time.Minute)
+	r.SetAgent("sk-1", "codex")
+	r.SeenAgent("codex")
+	r.SeenAgent("")
+
+	now = now.Add(time.Minute)
+	got := r.Agents()
+	if len(got) != 2 || got[0].Name != "codex" || !got[0].Active || got[1].Name != "claude" || got[1].Active {
+		t.Fatalf("agents = %+v, want codex (active) then claude (idle)", got)
+	}
+	if s := r.Sessions(); len(s) != 1 || s[0].Agent != "codex" {
+		t.Errorf("session = %+v", s)
+	}
+
+	// An agent that has not called for an hour is gone.
+	now = now.Add(agentGone)
+	if got := r.Agents(); len(got) != 0 {
+		t.Errorf("agents after an hour = %+v", got)
+	}
+
+	// The map of names is bounded.
+	for i := 0; i < maxAgents+50; i++ {
+		now = now.Add(time.Millisecond)
+		r.SeenAgent("a" + itoa(int64(i)))
+	}
+	if got := r.Agents(); len(got) != maxAgents || got[0].Name != "a"+itoa(int64(maxAgents+49)) {
+		t.Errorf("after %d names: %d kept, newest %s", maxAgents+50, len(got), got[0].Name)
+	}
+}

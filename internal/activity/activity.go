@@ -16,12 +16,14 @@ const maxEvents = 300
 
 // Event is one thing that happened to the vault.
 type Event struct {
-	ID      string    `json:"id"`
-	Source  string    `json:"source"` // mcp | curator | user
-	Actor   string    `json:"actor"`  // client name, "Curator" or "You"
-	Kind    string    `json:"kind"`   // write|read|search|move|delete|tag|link|organize|archive|summary
-	Target  string    `json:"target"` // note title/path or a phrase
-	Detail  string    `json:"detail"`
+	ID     string `json:"id"`
+	Source string `json:"source"` // mcp | curator | user
+	Actor  string `json:"actor"`  // client name, "Curator" or "You"
+	Kind   string `json:"kind"`   // write|read|search|move|delete|tag|link|organize|archive|summary
+	Target string `json:"target"` // note title/path or a phrase
+	Detail string `json:"detail"`
+	// Agent is the agent name of the connection behind an mcp event.
+	Agent   string    `json:"agent,omitempty"`
 	Pending bool      `json:"pending,omitempty"`
 	At      time.Time `json:"at"`
 }
@@ -35,8 +37,11 @@ type Session struct {
 	LastSeen  time.Time `json:"lastSeen"`
 	LastTool  string    `json:"lastTool,omitempty"`
 	Calls     int       `json:"calls"`
-	revoked   bool
-	clientID  string // OAuth client behind the token; empty without auth
+	// Agent is the name the connection acts under (whoami), "" when the
+	// HTTP layer did not resolve one.
+	Agent    string `json:"agent,omitempty"`
+	revoked  bool
+	clientID string // OAuth client behind the token; empty without auth
 }
 
 // Recorder is a concurrency-safe, bounded store of events and sessions.
@@ -44,6 +49,7 @@ type Recorder struct {
 	mu       sync.Mutex
 	events   []Event
 	sessions map[string]*Session
+	agents   map[string]time.Time // agent name -> last call
 	seq      int64
 	now      func() time.Time
 }
@@ -55,6 +61,13 @@ func New() *Recorder {
 
 // idleAfter is how long since LastSeen before a session is reported "idle".
 const idleAfter = 90 * time.Second
+
+// agentGone is how long after its last call an agent stops counting as
+// connected, and maxAgents how many names are remembered.
+const (
+	agentGone = time.Hour
+	maxAgents = 200
+)
 
 // Record appends an event, assigning it an id and timestamp. The oldest
 // events are dropped once the ring is full.
@@ -102,6 +115,78 @@ func (r *Recorder) Touch(key, clientID, name, kind, tool string) {
 		s.LastTool = tool
 		s.Calls++
 	}
+}
+
+// SetAgent records the agent name a session acts under. Unknown keys are
+// ignored: Touch creates the session.
+func (r *Recorder) SetAgent(key, agent string) {
+	if key == "" || agent == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s := r.sessions[key]; s != nil {
+		s.Agent = agent
+	}
+}
+
+// AgentSeen is one agent name with the time any of its sessions last
+// called.
+type AgentSeen struct {
+	Name     string
+	LastSeen time.Time
+	Active   bool // called within the idle window
+}
+
+// SeenAgent notes that an agent of this name just called. Agents are
+// tracked apart from sessions: without auth a session is keyed by address,
+// so two agents on one machine share one, and `vellum watch` calls the REST
+// API, which has no session at all.
+func (r *Recorder) SeenAgent(name string) {
+	if name == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	if r.agents == nil {
+		r.agents = map[string]time.Time{}
+	}
+	if _, known := r.agents[name]; !known && len(r.agents) >= maxAgents {
+		// Without auth a client picks its own name, so the map is bounded:
+		// the name seen longest ago makes room.
+		oldest, at := "", now
+		for n, t := range r.agents {
+			if !t.After(at) {
+				oldest, at = n, t
+			}
+		}
+		delete(r.agents, oldest)
+	}
+	r.agents[name] = now
+}
+
+// Agents lists the agents that called within agentGone, most recently seen
+// first.
+func (r *Recorder) Agents() []AgentSeen {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	out := make([]AgentSeen, 0, len(r.agents))
+	for name, at := range r.agents {
+		if now.Sub(at) > agentGone {
+			delete(r.agents, name)
+			continue
+		}
+		out = append(out, AgentSeen{Name: name, LastSeen: at, Active: now.Sub(at) <= idleAfter})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].LastSeen.Equal(out[j].LastSeen) {
+			return out[i].LastSeen.After(out[j].LastSeen)
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
 }
 
 // ClientID is the OAuth client the session's token was issued to, empty

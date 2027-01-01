@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/freema/vellum/internal/activity"
+	"github.com/freema/vellum/internal/agent"
 	"github.com/freema/vellum/internal/auth"
 	"github.com/freema/vellum/internal/vault"
 )
@@ -46,16 +47,19 @@ func mcpRecord(rec *activity.Recorder, next http.Handler) http.Handler {
 					clientID = info.ClientID
 				}
 				name, kind := clientIdentity(r.UserAgent())
+				who := r.Header.Get(agent.Header) // set by withAgent
 				method, tool, target := parseRPC(body)
 				if method == "tools/call" && tool != "" {
 					rec.Touch(key, clientID, name, kind, tool)
 					rec.Record(activity.Event{
 						Source: "mcp", Actor: name, Kind: toolKind(tool),
-						Target: target, Detail: tool,
+						Target: target, Detail: tool, Agent: who,
 					})
 				} else {
 					rec.Touch(key, clientID, name, kind, "")
 				}
+				rec.SetAgent(key, who)
+				rec.SeenAgent(who)
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -90,6 +94,8 @@ func clientIdentity(ua string) (name, kind string) {
 		return "Claude Desktop", "Desktop app"
 	case strings.Contains(l, "claude"):
 		return "claude.ai", "Web · connector"
+	case strings.Contains(l, "codex"):
+		return "Codex", "CLI"
 	case strings.Contains(l, "cursor"):
 		return "Cursor", "Editor"
 	case strings.Contains(l, "chatgpt") || strings.Contains(l, "openai"):
@@ -150,6 +156,7 @@ var toolKinds = map[string]string{
 	"write_note":   "write", "patch_note": "write", "append_to_note": "write", "prepend_to_note": "write", "replace_in_note": "write",
 	"move_note": "move", "delete_note": "delete",
 	"add_tags": "tag", "remove_tags": "tag", "set_status": "organize",
+	"handoff_task": "handoff", "claim_task": "claim", "whoami": "read",
 	"share_note": "share", "unshare_note": "unshare",
 }
 
@@ -165,6 +172,7 @@ var kindVerb = map[string]string{
 	"delete": "deleted", "tag": "tagged", "link": "linked",
 	"organize": "organized", "archive": "archived", "summary": "summarized",
 	"share": "shared", "unshare": "stopped sharing",
+	"handoff": "handed over", "claim": "claimed",
 	"revoke": "revoked access for",
 	"error":  "hit an error in",
 }
@@ -189,6 +197,8 @@ func (a *API) handleConnections(w http.ResponseWriter, r *http.Request) {
 		LastTool string `json:"lastTool,omitempty"`
 		LastAgo  string `json:"lastAgo"`
 		Calls    int    `json:"calls"`
+		// Agent is the name the connection acts under, as whoami reports it.
+		Agent string `json:"agent,omitempty"`
 		// Revocable is false when Revoke could not cut the client off:
 		// auth is off, or the client holds the client secret.
 		Revocable bool `json:"revocable"`
@@ -205,6 +215,7 @@ func (a *API) handleConnections(w http.ResponseWriter, r *http.Request) {
 			ID: s.ID, Name: s.Name, Kind: s.Kind, Mono: monogram(s.Name),
 			Status: s.Status, Since: durSince(now.Sub(s.FirstSeen)),
 			LastTool: s.LastTool, LastAgo: reltime(now.Sub(s.LastSeen)), Calls: s.Calls,
+			Agent:     s.Agent,
 			Revocable: a.revocable(s.ClientID()),
 		})
 	}
@@ -266,6 +277,7 @@ func (a *API) handleActivity(w http.ResponseWriter, r *http.Request) {
 		ID      string `json:"id"`
 		Source  string `json:"source"`
 		Actor   string `json:"actor"`
+		Agent   string `json:"agent,omitempty"`
 		Kind    string `json:"kind"`
 		Verb    string `json:"verb"`
 		Target  string `json:"target"`
@@ -303,7 +315,7 @@ func (a *API) handleActivity(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		item := ev{
-			ID: e.ID, Source: e.Source, Actor: e.Actor, Kind: e.Kind, Verb: kindToVerb(e.Kind),
+			ID: e.ID, Source: e.Source, Actor: e.Actor, Agent: e.Agent, Kind: e.Kind, Verb: kindToVerb(e.Kind),
 			Target: a.prettyTarget(e.Target), Detail: e.Detail, Pending: e.Pending,
 			Time: reltime(now.Sub(e.At)),
 		}

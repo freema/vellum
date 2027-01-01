@@ -78,7 +78,18 @@ and only genuinely destructive calls need a warning.
 | `remove_tags` | Remove tags | idempotent | Remove frontmatter tags (inline `#tags` untouched) |
 | `get_backlinks` | Get backlinks | read-only | Incoming + outgoing resolved links |
 | `set_status` | Set task status | idempotent | `backlog \| in-progress \| done`; only status/type lines change |
-| `list_tasks` | List tasks | read-only | Task notes, filter by status/project |
+| `list_tasks` | List tasks | read-only | Task notes, filter by status/project/`assignee` (`me` = the caller); each task with `assignee`, `from`, `claimedBy` and `claimExpired` when set |
+
+### Handoff tools (HTTP server only)
+
+For passing work between agents; see [handoff.md](handoff.md). Not registered
+over stdio, where there is one local client.
+
+| Tool | Title | Hints | Summary |
+| --- | --- | --- | --- |
+| `whoami` | Who am I | read-only | The caller's agent name, how many tasks wait for it and how many it holds, and how many minutes a claim lasts |
+| `handoff_task` | Hand over task | additive | Give a task note to another agent: `assignee`, `from`, status `backlog`, the `message` into the note's Progress section; refused while a third agent holds the task |
+| `claim_task` | Claim task | additive | Status `in-progress`, claimed by the caller; again to renew, with `progress` to log a line; `release: true` gives it back; refused when another agent holds the task or it is assigned to someone else |
 
 ### Curator tools (`VELLUM_CURATOR=on`, default off)
 

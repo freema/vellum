@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/freema/vellum/internal/agent"
 )
 
 // Routes registers the OAuth endpoints on mux. Call only when auth is
@@ -112,6 +114,28 @@ type authorizeParams struct {
 	codeChallenge       string
 	codeChallengeMethod string
 	resource            string
+	// agent is what the owner typed as the connection's name on the consent
+	// screen; only the consent POST carries it.
+	agent string
+}
+
+// consentAgent picks the agent name for an approved connection. What the
+// owner typed wins (made into a slug, so "Codex CLI" is fine); left empty, a
+// public client gets the slug of the name it registered with, or "agent".
+// The configured confidential client stays unnamed: it is the owner. ok is
+// false when something was typed that leaves no usable name.
+func consentAgent(reg *clientReg, typed string) (name string, ok bool) {
+	if strings.TrimSpace(typed) != "" {
+		name = agent.Slug(typed)
+		return name, name != ""
+	}
+	if !reg.public {
+		return "", true
+	}
+	if name = agent.Slug(reg.name); name != "" {
+		return name, true
+	}
+	return "agent", true
 }
 
 func readAuthorizeParams(get func(string) string) authorizeParams {
@@ -158,7 +182,7 @@ func (p *Provider) handleAuthorizeGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errCode})
 		return
 	}
-	p.renderConsent(w, http.StatusOK, params, "")
+	p.renderConsent(w, http.StatusOK, params, "", "")
 }
 
 // handleAuthorizePost processes the consent decision. Deny redirects with
@@ -190,15 +214,23 @@ func (p *Provider) handleAuthorizePost(w http.ResponseWriter, r *http.Request) {
 	} else {
 		// validate() has already confirmed the client exists, and clients are
 		// never reaped.
-		if reg, _ := p.lookupClient(params.clientID); reg.public && !p.secretEquals(r.PostForm.Get("secret")) {
-			p.renderConsent(w, http.StatusUnauthorized, params, "That is not the client secret of this vault.")
+		reg, _ := p.lookupClient(params.clientID)
+		params.agent = r.PostForm.Get("agent")
+		if reg.public && !p.secretEquals(r.PostForm.Get("secret")) {
+			p.renderConsent(w, http.StatusUnauthorized, params, "That is not the client secret of this vault.", "")
+			return
+		}
+		name, ok := consentAgent(reg, params.agent)
+		if !ok {
+			p.renderConsent(w, http.StatusBadRequest, params, "",
+				"Use letters, digits, - or _ for the name, for example codex.")
 			return
 		}
 		var scopes []string
 		if params.scope != "" {
 			scopes = strings.Fields(params.scope)
 		}
-		code := p.issueCode(params.clientID, params.redirectURI, params.codeChallenge, params.resource, scopes)
+		code := p.issueCode(params.clientID, params.redirectURI, params.codeChallenge, params.resource, name, scopes)
 		qs.Set("code", code)
 	}
 	if params.state != "" {
@@ -278,7 +310,16 @@ func (p *Provider) handleToken(w http.ResponseWriter, r *http.Request) {
 		if len(requested) == 0 {
 			requested = Scopes
 		}
-		access, refresh, scopes, err = p.grantDirect(p.cfg.ClientID, requested)
+		// The holder of the secret may name the token (`agent`), so a script
+		// of the owner's, such as `vellum watch`, acts as that agent.
+		name := r.PostForm.Get("agent")
+		if name != "" && !agent.Valid(name) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "invalid_request", "error_description": "agent must be 1-32 characters of a-z, 0-9, - and _",
+			})
+			return
+		}
+		access, refresh, scopes, err = p.grantDirect(p.cfg.ClientID, requested, name)
 	case "authorization_code":
 		// MCP clients (public, PKCE) and the confidential client both use this.
 		clientID := r.PostForm.Get("client_id")

@@ -39,6 +39,9 @@ type Vault struct {
 	// contextFile is the file name of a folder's description note
 	// (NSO-573, contexts.go), DefaultContextFile unless WithContextFile.
 	contextFile string
+	// claimTTL is how long a task claim holds without being renewed
+	// (handoff.go), DefaultClaimTTL unless WithClaimTTL.
+	claimTTL time.Duration
 
 	// mu makes the check-and-write of ExpectedHash atomic within this process.
 	// There are deliberately no on-disk locks (single-binary design).
@@ -70,7 +73,7 @@ func New(dir string, opts ...Option) (*Vault, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("vault root %s is not a directory", dir)
 	}
-	v := &Vault{root: resolved, maxSize: DefaultMaxFileSize, contextFile: DefaultContextFile}
+	v := &Vault{root: resolved, maxSize: DefaultMaxFileSize, contextFile: DefaultContextFile, claimTTL: DefaultClaimTTL}
 	for _, o := range opts {
 		o(v)
 	}

@@ -13,6 +13,8 @@ import {
   type SearchResult,
   type TagCount,
   type Connection,
+  type AgentInfo,
+  type AgentsData,
   type ConnectionsData,
   type ActivityData,
   type ActivityEvent,
@@ -367,6 +369,7 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
   // top-bar panels + their data
   const [connOpen, setConnOpen] = useState(false)
   const [connData, setConnData] = useState<ConnectionsData | null>(null)
+  const [agentsData, setAgentsData] = useState<AgentsData | null>(null)
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifs, setNotifs] = useState<Notification[]>([])
   const [unread, setUnread] = useState(0)
@@ -552,7 +555,14 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
   const openConnections = useCallback(() => {
     setConnOpen(true)
     api.connections().then(setConnData).catch(() => {})
+    api.agents().then(setAgentsData).catch(() => {})
   }, [api])
+  // The claim TTL decides whether "claimed by" in the list still holds; it
+  // comes with the agents overview and does not change while the server runs.
+  useEffect(() => {
+    api.agents().then(setAgentsData).catch(() => {})
+  }, [api])
+  const claimTtl = agentsData?.claimTtlSeconds ?? 3600
   const loadActivity = useCallback(
     (f: 'all' | 'mcp' | 'curator' | 'errors') => {
       api
@@ -1165,12 +1175,14 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
             setDropDir(null)
           }}
           sharedPaths={shareByPath}
+          claimTtl={claimTtl}
         />
         <EditorPanel
           key={shownPath}
           api={api}
           path={shownPath}
           tags={shownEntry && (shownEntry.tags ?? [])}
+          claimTtl={claimTtl}
           allDirs={allDirs}
           phoneMode={phoneStep?.edit ? 'edit' : phoneMode}
           onPhoneMode={setPhoneMode}
@@ -1265,7 +1277,16 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         </div>
       )}
       {connOpen && (
-        <ConnectionsDrawer data={connData} onClose={() => setConnOpen(false)} onRevoke={revokeConn} />
+        <ConnectionsDrawer
+          data={connData}
+          agents={agentsData?.agents ?? []}
+          onClose={() => setConnOpen(false)}
+          onRevoke={revokeConn}
+          onOpenNote={(path) => {
+            setConnOpen(false)
+            openNote(path)
+          }}
+        />
       )}
       {sharesOpen && (
         <SharesDrawer
@@ -1960,6 +1981,7 @@ function ListPanel({
   onDragStart,
   onDragEnd,
   sharedPaths,
+  claimTtl,
 }: {
   entries: NoteEntry[]
   selectedDir: string
@@ -1977,6 +1999,8 @@ function ListPanel({
   onDragEnd: () => void
   /** Notes that currently have a public link, keyed by path. */
   sharedPaths: Map<string, ShareLink>
+  /** Seconds a task claim holds without being renewed. */
+  claimTtl: number
 }) {
   const phone = usePhone()
   // Coming back from a note keeps the place in the list, another folder or tag
@@ -2087,6 +2111,7 @@ function ListPanel({
                   #{t}
                 </span>
               ))}
+              {noteType(e) === 'task' && <TaskWho who={taskWho(e, claimTtl)} small />}
               <span style={{ flex: 1 }} />
               <span className="ws-note-row__age">{relativeAge(e.modTime)}</span>
             </div>
@@ -2216,6 +2241,7 @@ function EditorPanel({
   api,
   path,
   tags,
+  claimTtl,
   allDirs,
   phoneMode,
   onPhoneMode,
@@ -2242,6 +2268,8 @@ function EditorPanel({
   path: string
   /** The note's tags as last listed: unlike note.tags they follow a save. */
   tags?: string[]
+  /** Seconds a task claim holds without being renewed. */
+  claimTtl: number
   allDirs: string[]
   phoneMode: 'edit' | 'preview'
   onPhoneMode: (mode: 'edit' | 'preview') => void
@@ -2819,6 +2847,20 @@ function EditorPanel({
               )}
             </span>
           )}
+          {type === 'task' && (
+            <TaskWho
+              who={taskWho(
+                {
+                  status,
+                  assignee: frontmatterValue(draft, 'assignee'),
+                  from: frontmatterValue(draft, 'from'),
+                  claimedBy: frontmatterValue(draft, 'claimed_by'),
+                  claimedAt: claimedAtSeconds(frontmatterValue(draft, 'claimed_at')),
+                },
+                claimTtl,
+              )}
+            />
+          )}
           {(tags ?? note.tags ?? []).map((t) => (
             <span key={t} className="ws-meta-tag">
               #{t}
@@ -3340,6 +3382,69 @@ function stripFrontmatter(content: string): string {
   const end = content.indexOf('\n---\n', 4)
   if (end < 0) return content
   return content.slice(end + 5)
+}
+
+/** Who a task is for and who holds it, as one short label. */
+interface Who {
+  /** working = a live claim, stale = a claim that expired, waiting = assigned. */
+  state: 'working' | 'stale' | 'waiting'
+  agent: string
+  label: string
+  title: string
+}
+
+/**
+ * Sums up a task's handoff fields (docs/handoff.md). A claim counts while the
+ * task is in progress and claimed_at is younger than the server's claim TTL;
+ * after that the task is free for the next agent, and the label says so.
+ */
+function taskWho(
+  t: { status?: string; assignee?: string; from?: string; claimedBy?: string; claimedAt?: number },
+  claimTtl: number,
+): Who | null {
+  const from = t.from ? `, handed over by ${t.from}` : ''
+  if (t.status === 'in-progress' && t.claimedBy) {
+    const age = t.claimedAt ? Date.now() / 1000 - t.claimedAt : Infinity
+    if (age < claimTtl) {
+      return {
+        state: 'working',
+        agent: t.claimedBy,
+        label: `@${t.claimedBy} working`,
+        title: `${t.claimedBy} is working on this${t.claimedAt ? `, last confirmed ${relativeAge(t.claimedAt)} ago` : ''}${from}`,
+      }
+    }
+    return {
+      state: 'stale',
+      agent: t.claimedBy,
+      label: `@${t.claimedBy} stalled`,
+      title: `${t.claimedBy} claimed this and has not confirmed it since; another agent can take it over${from}`,
+    }
+  }
+  if (t.assignee && t.status !== 'done') {
+    return {
+      state: 'waiting',
+      agent: t.assignee,
+      label: `for @${t.assignee}`,
+      title: `Waiting for ${t.assignee}${from}`,
+    }
+  }
+  return null
+}
+
+/** claimed_at as the frontmatter writes it (quoted RFC 3339) → Unix seconds. */
+function claimedAtSeconds(raw: string): number | undefined {
+  const ms = Date.parse(raw.replace(/^["']|["']$/g, ''))
+  return Number.isNaN(ms) ? undefined : ms / 1000
+}
+
+function TaskWho({ who, small }: { who: Who | null; small?: boolean }) {
+  if (!who) return null
+  return (
+    <span className={`ws-who ws-who--${who.state}${small ? ' ws-who--small' : ''}`} title={who.title}>
+      {who.state === 'working' && <span className="ws-who__dot" />}
+      {who.label}
+    </span>
+  )
 }
 
 /** Read a top-level frontmatter scalar (e.g. type, status) from live content. */
@@ -3873,14 +3978,20 @@ function snippetWithHighlight(s: { match: string; context: string }) {
 
 function ConnectionsDrawer({
   data,
+  agents,
   onClose,
   onRevoke,
+  onOpenNote,
 }: {
   data: ConnectionsData | null
+  agents: AgentInfo[]
   onClose: () => void
   onRevoke: (id: string) => void
+  onOpenNote: (path: string) => void
 }) {
   const conns = data?.connections ?? []
+  // An agent with nothing on its plate is already in the list of sessions.
+  const busy = agents.filter((a) => a.working.length + a.waiting.length > 0)
   return (
     <div className="ws-drawer-scrim" onClick={onClose}>
       <BackCloses onClose={onClose} />
@@ -3912,6 +4023,14 @@ function ConnectionsDrawer({
           </div>
         </div>
         <div className="ws-drawer__body">
+          {busy.length > 0 && (
+            <div className="ws-agents">
+              <div className="ws-agents__title">Who is working on what</div>
+              {busy.map((a) => (
+                <AgentCard key={a.name} a={a} onOpenNote={onOpenNote} />
+              ))}
+            </div>
+          )}
           {conns.map((c) => (
             <ConnectionCard key={c.id} c={c} onRevoke={onRevoke} />
           ))}
@@ -3924,6 +4043,42 @@ function ConnectionsDrawer({
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+const AGENT_STATUS: Record<AgentInfo['status'], string> = {
+  active: 'live',
+  idle: 'idle',
+  offline: 'not connected',
+}
+
+function AgentCard({ a, onOpenNote }: { a: AgentInfo; onOpenNote: (path: string) => void }) {
+  const row = (t: AgentInfo['working'][number], state: 'working' | 'waiting') => (
+    <button key={t.path} className="ws-agent-task" onClick={() => onOpenNote(t.path)} title={t.path}>
+      <span
+        className="ws-note-row__dot"
+        style={{ background: state === 'working' ? 'var(--status-inprogress)' : 'var(--status-backlog)' }}
+      />
+      <span className="ws-agent-task__title">{t.title}</span>
+      <span className="ws-agent-task__state">
+        {state === 'working' ? 'working' : t.from ? `from @${t.from}` : 'waiting'}
+      </span>
+    </button>
+  )
+  return (
+    <div className="ws-agent-card">
+      <div className="ws-agent-card__head">
+        <span className="ws-agent-card__name">@{a.name}</span>
+        <span className={`ws-conn-card__status ws-conn-card__status--${a.status}`}>
+          <span className="ws-conn-card__status-dot" />
+          {AGENT_STATUS[a.status]}
+        </span>
+        <span className="ws-conn-card__spacer" />
+        {a.lastAgo && <span className="ws-conn-card__ago">{a.lastAgo} ago</span>}
+      </div>
+      {a.working.map((t) => row(t, 'working'))}
+      {a.waiting.map((t) => row(t, 'waiting'))}
     </div>
   )
 }
@@ -3942,7 +4097,10 @@ function ConnectionCard({ c, onRevoke }: { c: Connection; onRevoke: (id: string)
               {live ? 'live' : 'idle'}
             </span>
           </div>
-          <div className="ws-conn-card__kind">{c.kind}</div>
+          <div className="ws-conn-card__kind">
+            {c.agent && <span className="ws-conn-card__agent">@{c.agent}</span>}
+            {c.kind}
+          </div>
         </div>
       </div>
       <div className="ws-conn-card__divider" />

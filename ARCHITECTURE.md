@@ -26,14 +26,15 @@ except share links lives in memory and is rebuilt from the folder on start.
 
 | Package | Responsibility |
 |---|---|
-| `cmd/vellum` | Flags (`-mcp-stdio`, `-healthcheck`, `-version`), config, wiring of everything below, graceful shutdown. |
+| `cmd/vellum` | Flags (`-mcp-stdio`, `-healthcheck`, `-version`), config, wiring of everything below, graceful shutdown. Also `vellum watch`, a plain HTTP client that waits for tasks handed to an agent. |
 | `internal/config` | Reads the environment. There is no config file; every setting is an env variable listed in `.env.example`. |
 | `internal/vault` | The file layer. `Vault` validates every path and does CRUD with optimistic concurrency (content hashes). `Index` holds the metadata in RAM. `ScanSearcher` ranks search results. Also tasks, tags and the inbox/projects/archive `Structure`. |
 | `internal/mcpserver` | MCP tools and resources (`vellum://note/{path}`) on the official Go SDK. Each tool maps 1:1 to a vault or index operation. Curator tools only *prepare context*, they never decide. |
 | `internal/httpapi` | The root router: `/healthz`, `/mcp`, the JSON API for the SPA under `/api/*`, public share pages under `/s/*`, the embedded SPA, compression, the origin check, error pages and panic recovery. |
 | `internal/auth` | vellum's own OAuth 2.1 authorization server and the bearer check (`RequireBearer`). Clients, codes and tokens are in memory. |
 | `internal/share` | Public read-only links: token → path, persisted in `<vault>/.vellum/shares.json`, kept in step with renames and deletes. |
-| `internal/activity` | A bounded in-memory ring of recent tool calls and connected clients, for the workspace's Connections and Activity panels. |
+| `internal/activity` | A bounded in-memory ring of recent tool calls, connected clients and the agent names that called, for the workspace's Connections and Activity panels. |
+| `internal/agent` | The one shared rule about agent names (a short slug) and the header that carries the resolved name from the HTTP layer to the MCP tools. |
 | `internal/notify` | Optional e-mail digest of open tasks over SMTP: plain text plus the HTML template `digest.html`. |
 | `internal/obs` | Optional Sentry reporting (`SENTRY_DSN`). |
 | `web/` | React SPA built with Vite. Plain CSS custom properties mapped 1:1 to the design tokens. Embedded into the binary with `-tags embedspa`. |
@@ -48,19 +49,23 @@ Take `write_note` from Claude:
    check (`auth.Provider.RequireBearer`, when `AUTH_ENABLED=true`) and the
    Origin allowlist. Share pages and OAuth endpoints are deliberately outside
    it.
-3. **Activity.** `mcpRecord` notes the call for the workspace's live panels.
-4. **Tool.** The MCP SDK decodes the call and invokes the handler in
+3. **Caller.** `withAgent` resolves who is calling (the agent name bound to
+   the token, or with auth off what the client says) and puts it into the
+   `X-Vellum-Agent` request header, replacing anything the client sent. The
+   MCP tools read it from there ([docs/handoff.md](docs/handoff.md)).
+4. **Activity.** `mcpRecord` notes the call for the workspace's live panels.
+5. **Tool.** The MCP SDK decodes the call and invokes the handler in
    `mcpserver`, which validates arguments and calls the vault.
-5. **Vault.** `Vault.Write` resolves the path (`filepath.Clean`, root
+6. **Vault.** `Vault.Write` resolves the path (`filepath.Clean`, root
    confinement, symlink checks, no hidden segments, `.md` only, size cap),
    compares the expected content hash when the caller sent one, and writes.
-6. **Index.** The caller tells the index (`Index.Update` / `Remove` /
+7. **Index.** The caller tells the index (`Index.Update` / `Remove` /
    `Rename`). The index re-reads that one file, recomputes tags, wikilink
    resolution and tasks in RAM, and notifies observers (MCP resource
    subscriptions). On a move or delete the same caller also updates the
    share store (`Shares.Rename` / `RevokePath`), which is how a share link
    follows its note.
-7. **Response.** The tool returns text plus structured content. Errors from
+8. **Response.** The tool returns text plus structured content. Errors from
    the vault are sentinel errors (`ErrNotFound`, `ErrConflict`, …) mapped to
    MCP errors.
 
@@ -82,6 +87,8 @@ gets its token with the `client_credentials` grant from the connect screen.
   `.vellum`) is invisible and unwritable. That is also what keeps
   `.vellum/shares.json` out of reach of note writes.
 - **No outbound connections**, except the opt-in SMTP digest and Sentry.
+- **No background worker touches notes**, task claims included: a claim
+  expires by no longer counting, not by being rewritten.
 - **Tokens are opaque and in memory.** A restart signs every client out, and
   clients re-authorize silently. Share links are the one piece of state that
   persists.

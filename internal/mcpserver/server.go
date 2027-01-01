@@ -7,6 +7,7 @@ package mcpserver
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -31,6 +32,13 @@ type Deps struct {
 	ShareTools bool
 	// WebsiteURL is the server's public URL, advertised in the MCP server info.
 	WebsiteURL string
+	// Handoff registers whoami/handoff_task/claim_task and the assignee
+	// filter of list_tasks (handoff.go). Set on the HTTP server, where each
+	// request carries the caller's agent name.
+	Handoff bool
+	// AgentSeen, when set, reports whether an agent of that name is
+	// connected, for the hint handoff_task gives about an absent one.
+	AgentSeen func(name string) bool
 }
 
 // New builds the MCP server with all vellum tools registered.
@@ -59,6 +67,9 @@ func New(d Deps) *mcp.Server {
 	if d.ShareTools && d.Shares != nil {
 		registerShareTools(server, d)
 	}
+	if d.Handoff {
+		registerHandoffTools(server, d)
+	}
 	registerResources(server, d)
 	followOutsideMoves(d)
 	return server
@@ -83,6 +94,9 @@ func instructions(d Deps) string {
 	}
 	if d.ShareTools && d.Shares != nil {
 		s += shareInstructions
+	}
+	if d.Handoff {
+		s += handoffInstruction
 	}
 	if d.Index != nil {
 		// The vault root's description, read once when the server is built
@@ -274,13 +288,20 @@ type setStatusOut struct {
 }
 
 type listTasksIn struct {
-	Status  string `json:"status,omitempty" jsonschema:"filter: backlog | in-progress | done"`
-	Project string `json:"project,omitempty" jsonschema:"filter: project folder name under projects/"`
+	Status   string `json:"status,omitempty" jsonschema:"filter: backlog | in-progress | done"`
+	Project  string `json:"project,omitempty" jsonschema:"filter: project folder name under projects/"`
+	Assignee string `json:"assignee,omitempty" jsonschema:"filter: agent the task is for; me = you"`
 }
 type taskEntry struct {
 	Path   string `json:"path"`
 	Title  string `json:"title"`
 	Status string `json:"status"`
+	// Who the task is for and who holds it (handoff.go); absent on a task
+	// nobody was given. ClaimExpired marks a claim that no longer holds.
+	Assignee     string `json:"assignee,omitempty"`
+	From         string `json:"from,omitempty"`
+	ClaimedBy    string `json:"claimedBy,omitempty"`
+	ClaimExpired bool   `json:"claimExpired,omitempty"`
 }
 type listTasksOut struct {
 	Tasks []taskEntry `json:"tasks"`
@@ -472,15 +493,24 @@ func registerTools(s *mcp.Server, d Deps) {
 	})
 
 	mcp.AddTool(s, readTool("list_tasks", "List tasks",
-		"List task notes, optionally filtered by status and project folder.",
+		"List task notes, optionally filtered by status, project folder and assignee.",
 	), func(ctx context.Context, req *mcp.CallToolRequest, in listTasksIn) (*mcp.CallToolResult, listTasksOut, error) {
 		if in.Status != "" && !vault.ValidStatus(in.Status) {
 			return nil, listTasksOut{}, vault.ErrInvalidPath
 		}
-		entries := d.Index.ListTasks(in.Status, in.Project)
+		assignee := in.Assignee
+		if assignee == "me" {
+			assignee = callerOf(req)
+		}
+		now, ttl := time.Now(), d.Vault.ClaimTTL()
+		entries := d.Index.Tasks(vault.TaskFilter{Status: in.Status, Project: in.Project, Assignee: assignee})
 		tasks := make([]taskEntry, len(entries))
 		for i, e := range entries {
-			tasks[i] = taskEntry{Path: e.Path, Title: e.Title, Status: e.Status}
+			tasks[i] = taskEntry{
+				Path: e.Path, Title: e.Title, Status: e.Status,
+				Assignee: e.Assignee, From: e.From, ClaimedBy: e.ClaimedBy,
+				ClaimExpired: e.Status == vault.StatusInProgress && e.ClaimedBy != "" && !e.ClaimLive(now, ttl),
+			}
 		}
 		return nil, listTasksOut{Tasks: tasks}, nil
 	})

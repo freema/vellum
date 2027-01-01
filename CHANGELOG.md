@@ -6,6 +6,39 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Agents can hand work to each other** ([docs/handoff.md](docs/handoff.md)).
+  Every connection has a name, such as `claude` or `codex`: you give it on
+  the consent screen when you approve the connection, and the agent reads it
+  with the new `whoami` tool. `handoff_task` gives a task note to another
+  agent, `claim_task` marks it as being worked on, and both write what was
+  said into the note's `## Progress` section. On the HTTP server only;
+  `vellum mcp` over stdio is unchanged.
+- A claim that is not renewed for an hour (`VELLUM_CLAIM_TTL`) no longer
+  holds, so a task whose agent went away can be taken over. Nothing rewrites
+  the note when that happens.
+- `vellum watch -agent <name>` waits for tasks handed to an agent and can
+  start it: `-exec 'codex exec "…"'` runs once per task, with the task's
+  path in `VELLUM_TASK_PATH`.
+- `list_tasks` filters by `assignee` (`me` is the caller) and shows who each
+  task is for, who handed it over and who holds it.
+- The workspace shows who a task is for and who is working on it, in the
+  list and in the note header. **Connections** lists the agents with the
+  tasks they hold and the ones waiting for them, and shows the name of each
+  connection.
+- `GET /api/agents`, `GET /api/whoami`, `POST /api/tasks/handoff`, and
+  `assignee` and `available` on `GET /api/tasks`.
+
+### Changed
+- The consent screen has one more field, **Name of this connection**,
+  prefilled from the name the client registered with. Connections approved
+  before this version are named after their client (`claude-code`, for
+  example); to pick another name, revoke the connection and approve it
+  again.
+- `set_status` to `backlog` or `done` also removes a task's claim
+  (`claimed_by`, `claimed_at`).
+- The HTTP server has 20 core tools instead of 17.
+
 ## [1.15.0] — 2026-12-22
 
 ### Added

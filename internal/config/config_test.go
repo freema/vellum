@@ -120,3 +120,22 @@ func TestLoadRescan(t *testing.T) {
 		t.Errorf("invalid VELLUM_RESCAN = %v (invalid %q)", cfg.Rescan, cfg.RescanInvalid)
 	}
 }
+
+func TestClaimTTL(t *testing.T) {
+	for raw, want := range map[string]time.Duration{
+		"": DefaultClaimTTL, "30m": 30 * time.Minute, " 2h ": 2 * time.Hour, "1m": time.Minute,
+	} {
+		if got, ok := claimTTL(raw); !ok || got != want {
+			t.Errorf("claimTTL(%q) = %v, %v; want %v", raw, got, ok, want)
+		}
+	}
+	for _, raw := range []string{"59s", "0", "off", "soon", "-1h", "90"} {
+		if got, ok := claimTTL(raw); ok || got != DefaultClaimTTL {
+			t.Errorf("claimTTL(%q) = %v, %v; want the default and not ok", raw, got, ok)
+		}
+	}
+	t.Setenv("VELLUM_CLAIM_TTL", "10s")
+	if cfg := Load(); cfg.ClaimTTL != DefaultClaimTTL || cfg.ClaimTTLInvalid != "10s" {
+		t.Errorf("Load with a too short TTL = %v, %q", cfg.ClaimTTL, cfg.ClaimTTLInvalid)
+	}
+}

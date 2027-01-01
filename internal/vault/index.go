@@ -22,8 +22,14 @@ type Entry struct {
 	Links   []string `json:"links,omitempty"` // raw targets as written in the note
 	Type    string   `json:"type,omitempty"`  // frontmatter `type` (task|knowledge)
 	Status  string   `json:"status,omitempty"`
-	ModTime int64    `json:"modTime"`
-	Size    int64    `json:"size"`
+	// Who a task is for and who works on it (handoff.go). ClaimedAt is in
+	// Unix seconds, 0 when nobody holds the task.
+	Assignee  string `json:"assignee,omitempty"`
+	From      string `json:"from,omitempty"`
+	ClaimedBy string `json:"claimedBy,omitempty"`
+	ClaimedAt int64  `json:"claimedAt,omitempty"`
+	ModTime   int64  `json:"modTime"`
+	Size      int64  `json:"size"`
 
 	// modNano is the file's modification time in nanoseconds. ModTime
 	// keeps its seconds for the JSON views; change detection (Reconcile,
@@ -188,6 +194,15 @@ func (v *Vault) entryOf(path string) (*Entry, error) {
 	}
 	if s, ok := note.Frontmatter["status"].(string); ok {
 		e.Status = strings.Clone(s)
+	}
+	if e.Type == TypeTask {
+		t := taskFields(note.Frontmatter)
+		e.Assignee = strings.Clone(t.Assignee)
+		e.From = strings.Clone(t.From)
+		e.ClaimedBy = strings.Clone(t.ClaimedBy)
+		if !t.ClaimedAt.IsZero() {
+			e.ClaimedAt = t.ClaimedAt.Unix()
+		}
 	}
 	return e, nil
 }

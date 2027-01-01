@@ -19,8 +19,22 @@ func TestConsentToolsMatchServer(t *testing.T) {
 			t.Errorf("%s: consent lists %v\nserver registers %v", name, want, got)
 		}
 	}
-	check("core", toolNames(t, newSession(t)), auth.ConsentToolNames(false, false))
-	check("curator", toolNames(t, newSession(t, func(d *Deps) { d.Curator = true })), auth.ConsentToolNames(true, false))
-	shared, _ := sharingSession(t, openShares(t, true))
+	// The consent screen belongs to the HTTP server, which always has the
+	// handoff tools.
+	check("core", toolNames(t, newSession(t, func(d *Deps) { d.Handoff = true })), auth.ConsentToolNames(false, false))
+	check("curator", toolNames(t, newSession(t, func(d *Deps) { d.Curator, d.Handoff = true, true })), auth.ConsentToolNames(true, false))
+	withShares := openShares(t, true)
+	shared, _ := sharingSession(t, func(d *Deps) { withShares(d); d.Handoff = true })
 	check("sharing", toolNames(t, shared), auth.ConsentToolNames(false, true))
+}
+
+// Over stdio there is one local client and nobody to hand work to: the
+// handoff tools are registered only where the server says so.
+func TestHandoffToolsAreOptIn(t *testing.T) {
+	for _, name := range toolNames(t, newSession(t)) {
+		switch name {
+		case "whoami", "handoff_task", "claim_task":
+			t.Errorf("%s is registered without Deps.Handoff", name)
+		}
+	}
 }

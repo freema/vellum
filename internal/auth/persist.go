@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/freema/vellum/internal/agent"
 )
 
 // Optional persistence (Config.StateFile / VELLUM_AUTH_STATE_FILE). Without it
@@ -25,6 +27,7 @@ type stateToken struct {
 	ClientID  string    `json:"client_id"`
 	Scopes    []string  `json:"scopes"`
 	ExpiresAt time.Time `json:"expires_at"`
+	Agent     string    `json:"agent,omitempty"`
 }
 
 type stateClient struct {
@@ -53,12 +56,12 @@ func (p *Provider) loadState() error {
 	now := time.Now()
 	for k, t := range s.Tokens {
 		if now.Before(t.ExpiresAt) {
-			p.tokens[k] = &TokenInfo{Token: k, ClientID: t.ClientID, Scopes: t.Scopes, ExpiresAt: t.ExpiresAt}
+			p.tokens[k] = &TokenInfo{Token: k, ClientID: t.ClientID, Scopes: t.Scopes, ExpiresAt: t.ExpiresAt, Agent: loadedAgent(t.Agent)}
 		}
 	}
 	for k, t := range s.Refresh {
 		if now.Before(t.ExpiresAt) {
-			p.refresh[k] = &refreshData{clientID: t.ClientID, scopes: t.Scopes, expiresAt: t.ExpiresAt}
+			p.refresh[k] = &refreshData{clientID: t.ClientID, scopes: t.Scopes, agent: loadedAgent(t.Agent), expiresAt: t.ExpiresAt}
 		}
 	}
 	for id, c := range s.Clients {
@@ -70,6 +73,16 @@ func (p *Provider) loadState() error {
 	return nil
 }
 
+// loadedAgent takes an agent name from the state file only when it is one
+// vellum could have written: the file is trusted for tokens, but a name also
+// ends up in note frontmatter.
+func loadedAgent(name string) string {
+	if agent.Valid(name) {
+		return name
+	}
+	return ""
+}
+
 // saveLocked writes the state file atomically. Caller holds p.mu. A failed
 // write is logged; auth keeps working from memory.
 func (p *Provider) saveLocked() {
@@ -78,10 +91,10 @@ func (p *Provider) saveLocked() {
 	}
 	s := stateFile{Tokens: map[string]stateToken{}, Refresh: map[string]stateToken{}, Clients: map[string]stateClient{}}
 	for k, t := range p.tokens {
-		s.Tokens[k] = stateToken{t.ClientID, t.Scopes, t.ExpiresAt}
+		s.Tokens[k] = stateToken{t.ClientID, t.Scopes, t.ExpiresAt, t.Agent}
 	}
 	for k, t := range p.refresh {
-		s.Refresh[k] = stateToken{t.clientID, t.scopes, t.expiresAt}
+		s.Refresh[k] = stateToken{t.clientID, t.scopes, t.expiresAt, t.agent}
 	}
 	for id, c := range p.clients {
 		if c.public {

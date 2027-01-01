@@ -61,6 +61,11 @@ type Config struct {
 	// RescanInvalid holds an unparseable VELLUM_RESCAN value, so main can
 	// warn about it; Rescan then falls back to the default.
 	RescanInvalid string
+	// ClaimTTL is how long a task claim holds without being renewed (env
+	// VELLUM_CLAIM_TTL, a Go duration of at least a minute, default 1h).
+	// ClaimTTLInvalid holds a value that could not be used, for a warning.
+	ClaimTTL        time.Duration
+	ClaimTTLInvalid string
 
 	// Curator enables the suggest_*/find_* MCP tools
 	// (env VELLUM_CURATOR=on|off, default off).
@@ -129,6 +134,9 @@ func Load() Config {
 	if cfg.Rescan, ok = rescanInterval(os.Getenv("VELLUM_RESCAN")); !ok {
 		cfg.RescanInvalid = os.Getenv("VELLUM_RESCAN")
 	}
+	if cfg.ClaimTTL, ok = claimTTL(os.Getenv("VELLUM_CLAIM_TTL")); !ok {
+		cfg.ClaimTTLInvalid = os.Getenv("VELLUM_CLAIM_TTL")
+	}
 	if cfg.IssuerURL == "" {
 		// Without a public URL the OAuth metadata can only point at
 		// localhost — fine for local use, must be overridden behind a proxy.
@@ -180,6 +188,24 @@ func rescanInterval(raw string) (d time.Duration, ok bool) {
 		return d, true
 	}
 	return DefaultRescan, false
+}
+
+// DefaultClaimTTL is the VELLUM_CLAIM_TTL default (vault.DefaultClaimTTL).
+const DefaultClaimTTL = time.Hour
+
+// claimTTL parses VELLUM_CLAIM_TTL: empty means the default, otherwise a Go
+// duration of at least one minute. A shorter claim would lapse between two
+// calls of an agent that is working; ok is false for such a value and for
+// anything unparseable, and the default is used.
+func claimTTL(raw string) (d time.Duration, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return DefaultClaimTTL, true
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d >= time.Minute {
+		return d, true
+	}
+	return DefaultClaimTTL, false
 }
 
 func getlist(key string, fallback []string) []string {

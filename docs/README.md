@@ -18,6 +18,8 @@ The pages here go deeper.
   and synchronization.
 - [search.md](search.md): how full-text search matches and ranks.
 - [sharing.md](sharing.md): public read-only links to single notes.
+- [handoff.md](handoff.md): handing tasks between agents (Claude, Codex):
+  agent names, `handoff_task`, `claim_task`, `vellum watch`.
 
 ## Security
 

@@ -707,10 +707,10 @@ func TestBearer401Challenge(t *testing.T) {
 
 func TestRevokeClientDropsAllItsTokens(t *testing.T) {
 	p := newTestProvider(t)
-	a1, r1, _, _ := p.grantDirect("mcp-a", Scopes)
-	a2, r2, _, _ := p.grantDirect("mcp-a", Scopes) // an earlier session of the same client
-	b, _, _, _ := p.grantDirect("mcp-b", Scopes)
-	code := p.issueCode("mcp-a", "https://app.example/cb", "challenge", "", Scopes)
+	a1, r1, _, _ := p.grantDirect("mcp-a", Scopes, "")
+	a2, r2, _, _ := p.grantDirect("mcp-a", Scopes, "") // an earlier session of the same client
+	b, _, _, _ := p.grantDirect("mcp-b", Scopes, "")
+	code := p.issueCode("mcp-a", "https://app.example/cb", "challenge", "", "", Scopes)
 
 	if n := p.RevokeClient("mcp-a"); n != 4 {
 		t.Fatalf("RevokeClient dropped %d tokens, want 4", n)
@@ -739,7 +739,7 @@ func TestRevokeClientDropsAllItsTokens(t *testing.T) {
 
 func TestRequireBearerPassesTheTokenOn(t *testing.T) {
 	p := newTestProvider(t)
-	access, _, _, _ := p.grantDirect("mcp-a", Scopes)
+	access, _, _, _ := p.grantDirect("mcp-a", Scopes, "")
 	var got *TokenInfo
 	h := p.RequireBearer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, _ = TokenFromContext(r.Context())
@@ -992,8 +992,8 @@ func TestConsentToolList(t *testing.T) {
 	if has(page, "suggest_links") || has(page, "share_note") {
 		t.Error("optional tools listed although they are off")
 	}
-	if !strings.Contains(page, "Authorize 17 tools") {
-		t.Error("tool count is not 17 for the core tool set")
+	if !strings.Contains(page, "Authorize 20 tools") {
+		t.Error("tool count is not 20 for the core tool set")
 	}
 
 	srv = newAuthServer(t, newTestProvider(t, func(c *Config) { c.Curator, c.ShareTools = true, true }))
@@ -1004,7 +1004,7 @@ func TestConsentToolList(t *testing.T) {
 			t.Errorf("%s missing from the consent screen", tool)
 		}
 	}
-	if !strings.Contains(page, "Authorize 26 tools") {
-		t.Error("tool count is not 26 with curator and share tools")
+	if !strings.Contains(page, "Authorize 29 tools") {
+		t.Error("tool count is not 29 with curator and share tools")
 	}
 }

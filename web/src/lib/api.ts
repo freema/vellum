@@ -12,6 +12,12 @@ export interface NoteEntry {
   tags?: string[]
   type?: string
   status?: string
+  /** Who a task is for, who handed it over and who holds it (docs/handoff.md).
+   * claimedAt is in Unix seconds. */
+  assignee?: string
+  from?: string
+  claimedBy?: string
+  claimedAt?: number
   modTime: number
   size: number
 }
@@ -55,9 +61,35 @@ export interface Connection {
   lastTool?: string
   lastAgo: string
   calls: number
+  /** The agent name the connection acts under, as its whoami reports it. */
+  agent?: string
   /** False when revoking would not cut the client off: auth is off, or the
    * client holds the client secret. */
   revocable: boolean
+}
+
+/** A task as /api/agents lists it. */
+export interface AgentTask {
+  path: string
+  title: string
+  status: string
+  from?: string
+}
+
+/** One agent with the tasks it holds and the ones waiting for it. */
+export interface AgentInfo {
+  name: string
+  /** active or idle when connected, offline when known only from task notes. */
+  status: 'active' | 'idle' | 'offline'
+  lastAgo?: string
+  working: AgentTask[]
+  waiting: AgentTask[]
+}
+
+export interface AgentsData {
+  agents: AgentInfo[]
+  /** How long a claim holds without being renewed. */
+  claimTtlSeconds: number
 }
 
 export interface ConnectionsData {
@@ -482,6 +514,11 @@ export class ApiClient {
 
   async connections(): Promise<ConnectionsData> {
     return (await this.request('GET', '/api/connections')) as ConnectionsData
+  }
+
+  /** Who is working on what: agents with the tasks they hold and await. */
+  async agents(): Promise<AgentsData> {
+    return (await this.request('GET', '/api/agents')) as AgentsData
   }
 
   /** Revokes the client behind a connection: its tokens stop working and it

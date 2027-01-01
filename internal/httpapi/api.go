@@ -61,6 +61,9 @@ func (a *API) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/tags", a.handleTags)
 	mux.HandleFunc("GET /api/backlinks/{path...}", a.handleBacklinks)
 	mux.HandleFunc("GET /api/tasks", a.handleTasks)
+	mux.HandleFunc("POST /api/tasks/handoff", a.handleHandoff)
+	mux.HandleFunc("GET /api/whoami", a.handleWhoami)
+	mux.HandleFunc("GET /api/agents", a.handleAgents)
 	mux.HandleFunc("GET /api/folders", a.handleListFolders)
 	mux.HandleFunc("POST /api/folders", a.handleCreateFolder)
 	mux.HandleFunc("DELETE /api/folders/{path...}", a.handleDeleteFolder)
@@ -104,8 +107,10 @@ func apiError(w http.ResponseWriter, err error) {
 	case errors.Is(err, vault.ErrExists):
 		status = http.StatusConflict
 	case errors.Is(err, vault.ErrInvalidPath), errors.Is(err, vault.ErrNotMarkdown),
-		errors.Is(err, vault.ErrSectionNotFound):
+		errors.Is(err, vault.ErrSectionNotFound), errors.Is(err, vault.ErrInvalidAgent):
 		status = http.StatusBadRequest
+	case errors.Is(err, vault.ErrConflict), errors.Is(err, vault.ErrClaimed):
+		status = http.StatusConflict
 	case errors.Is(err, vault.ErrTooLarge):
 		status = http.StatusRequestEntityTooLarge
 	}
@@ -306,26 +311,6 @@ func (a *API) handleBacklinks(w http.ResponseWriter, r *http.Request) {
 		"backlinks": a.Index.Backlinks(path),
 		"links":     a.Index.Links(path),
 	})
-}
-
-func (a *API) handleTasks(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	status := q.Get("status")
-	if status != "" && !vault.ValidStatus(status) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status"})
-		return
-	}
-	entries := a.Index.ListTasks(status, q.Get("project"))
-	type task struct {
-		Path   string `json:"path"`
-		Title  string `json:"title"`
-		Status string `json:"status"`
-	}
-	tasks := make([]task, len(entries))
-	for i, e := range entries {
-		tasks[i] = task{Path: e.Path, Title: e.Title, Status: e.Status}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

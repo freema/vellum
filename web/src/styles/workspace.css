@@ -2117,3 +2117,61 @@
   border-radius: 7px;
   padding: 9px 11px;
 }
+
+/* ---- who a task is for and who holds it (docs/handoff.md) ---- */
+.ws-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  border-radius: 5px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+.ws-who--small { font-size: 10.5px; padding: 2px 6px; }
+.ws-who--waiting { color: var(--status-backlog-text); background: var(--status-backlog-soft); }
+.ws-who--working { color: var(--status-inprogress-text); background: var(--status-inprogress-soft); }
+.ws-who--stale { color: var(--danger); background: var(--danger-soft); }
+.ws-who__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-inprogress); animation: vpulse 2s ease-out infinite; }
+
+/* agents in the connections drawer */
+.ws-agents { display: flex; flex-direction: column; gap: 10px; padding-bottom: 6px; }
+.ws-agents__title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ws-agent-card { background: var(--bg-panel); border: 1px solid var(--line); border-radius: 11px; padding: 12px 10px 8px; }
+.ws-agent-card__head { display: flex; align-items: center; gap: 9px; padding: 0 6px 8px; }
+.ws-agent-card__name { font-family: var(--font-mono); font-size: 13px; font-weight: 500; color: var(--ink); }
+.ws-conn-card__status--offline { color: var(--ink-faint); background: var(--bg-inactive-chip); }
+.ws-agent-task {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ws-agent-task:hover { background: var(--accent-soft); }
+.ws-agent-task__title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-agent-task__state { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-faint); flex: none; }
+.ws-conn-card__agent { font-family: var(--font-mono); font-size: 11px; color: var(--accent); margin-right: 7px; }

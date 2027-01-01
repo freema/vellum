@@ -35,6 +35,12 @@ var version = "dev"
 func main() {
 	// Nothing but -version may write to stdout: in stdio mode it carries
 	// JSON-RPC only, so every message, even a startup error, goes to stderr.
+	if len(os.Args) > 1 && os.Args[1] == "watch" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runWatch(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
 	opts, err := parseArgs(os.Args[1:], os.Stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return
@@ -80,7 +86,7 @@ func main() {
 		logger.Info("sentry error reporting enabled", "environment", cfg.SentryEnvironment)
 	}
 
-	v, err := vault.New(cfg.VaultPath, vault.WithContextFile(cfg.ContextFile))
+	v, err := vault.New(cfg.VaultPath, vault.WithContextFile(cfg.ContextFile), vault.WithClaimTTL(cfg.ClaimTTL))
 	if err != nil {
 		logger.Error("open vault", "error", err)
 		os.Exit(1)
@@ -115,6 +121,10 @@ func main() {
 		logger.Warn("ignoring VELLUM_RESCAN, using the default",
 			"value", cfg.RescanInvalid, "default", config.DefaultRescan.String())
 	}
+	if cfg.ClaimTTLInvalid != "" {
+		logger.Warn("ignoring VELLUM_CLAIM_TTL (want a duration of at least 1m), using the default",
+			"value", cfg.ClaimTTLInvalid, "default", config.DefaultClaimTTL.String())
+	}
 	index.SetRescanInterval(cfg.Rescan)
 	if cfg.Rescan == 0 {
 		logger.Info("index rescan is off (VELLUM_RESCAN=off): changes made outside vellum show after a restart")
@@ -148,6 +158,9 @@ func main() {
 		}
 	}
 
+	// Created before the MCP server: handoff_task asks it who is connected.
+	recorder := activity.New()
+
 	mcpSrv := mcpserver.New(mcpserver.Deps{
 		Vault:    v,
 		Index:    index,
@@ -162,6 +175,17 @@ func main() {
 		WebsiteURL: cfg.IssuerURL,
 		Shares:     shares,
 		ShareTools: cfg.ShareTools(),
+		// Handing work between agents needs to know who is calling, which
+		// only the HTTP server does.
+		Handoff: !opts.stdio,
+		AgentSeen: func(name string) bool {
+			for _, a := range recorder.Agents() {
+				if a.Name == name {
+					return true
+				}
+			}
+			return false
+		},
 	})
 
 	if opts.stdio {
@@ -208,7 +232,6 @@ func main() {
 		logger.Warn("AUTH IS DISABLED — /mcp on "+addr+" is open to anyone who can reach it", "addr", addr)
 	}
 
-	recorder := activity.New()
 	structure := vault.Structure{
 		Inbox:    cfg.InboxDir,
 		Projects: cfg.ProjectsDir,

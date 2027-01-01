@@ -56,6 +56,7 @@ func newHTTPServer(t *testing.T) *httptest.Server {
 		Structure: vault.DefaultStructure(),
 		Version:   "http-test",
 		Curator:   true,
+		Handoff:   true,
 	}
 	provider, err := auth.NewProvider(auth.Config{
 		Enabled:      true,
@@ -173,13 +174,13 @@ func TestMCPOverHTTPFullFlow(t *testing.T) {
 	session := connectHTTP(t, srv, fetchToken(t, srv))
 	ctx := context.Background()
 
-	// tools/list: 17 core + 7 curator tools.
+	// tools/list: 17 core + 3 handoff + 7 curator tools.
 	tools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 24 {
-		t.Errorf("tools = %d, want 24 (17 core + 7 curator)", len(tools.Tools))
+	if len(tools.Tools) != 27 {
+		t.Errorf("tools = %d, want 27 (17 core + 3 handoff + 7 curator)", len(tools.Tools))
 	}
 
 	call := func(name string, args map[string]any) *mcp.CallToolResult {

@@ -24,6 +24,7 @@ var consentTools = []consentTool{
 	{"list_tags", "read", "List all tags with counts"},
 	{"get_backlinks", "read", "Show connections between notes"},
 	{"list_tasks", "read", "List task notes and their states"},
+	{"whoami", "read", "Tell the agent its name and open tasks"},
 	{"write_note", "write", "Create and edit notes"},
 	{"patch_note", "write", "Replace a single note section"},
 	{"replace_in_note", "write", "Replace exact text in a note"},
@@ -32,6 +33,8 @@ var consentTools = []consentTool{
 	{"add_tags", "write", "Add frontmatter tags"},
 	{"remove_tags", "write", "Remove frontmatter tags"},
 	{"set_status", "write", "Set task status"},
+	{"handoff_task", "write", "Hand a task to another agent"},
+	{"claim_task", "write", "Mark a task as being worked on"},
 	{"move_note", "write", "Move notes between folders"},
 	{"delete_note", "delete", "Permanently remove a note"},
 }
@@ -133,6 +136,7 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
   .kind-delete { color: #8A3E29; background: #F7ECE8; }
   .tool-desc { font-size: 12px; color: #7A7266; margin-top: 3px; }
   .owner { padding: 4px 34px 22px; }
+  .owner-name { padding-bottom: 14px; }
   .owner-label { display: block; font-size: 12px; color: #7A7266; margin-bottom: 8px; }
   .owner-field { display: flex; align-items: center; gap: 8px; background: #FFFFFF; border: 1px solid #E0D9CD; border-radius: 8px; padding: 11px 13px; }
   .owner-field.invalid { border-color: #8A3E29; }
@@ -222,6 +226,15 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
   </div>
 
   {{if .NeedsSecret}}
+  <div class="owner owner-name">
+    <label class="owner-label" for="agent">Name of this connection</label>
+    <div class="owner-field{{if .AgentError}} invalid{{end}}">
+      <span class="owner-icon">@</span>
+      <input id="agent" class="owner-input mono" type="text" name="agent" value="{{.Agent}}" placeholder="codex" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    {{if .AgentError}}<div class="owner-error" role="alert">{{.AgentError}}</div>{{end}}
+    <div class="owner-sub">Tasks are handed to the agent by this name, and the workspace shows it as the one working on them.</div>
+  </div>
   <div class="owner">
     <label class="owner-label" for="secret">Client secret</label>
     <div class="owner-field{{if .Error}} invalid{{end}}">
@@ -266,6 +279,8 @@ type consentData struct {
 	ToolCount           int
 	NeedsSecret         bool   // public client: approving requires the owner's secret
 	Error               string // shown under the secret field after a failed attempt
+	Agent               string // the name field's value
+	AgentError          string // shown under the name field when the name was refused
 }
 
 // renderConsent serves the authorize consent screen (design artboard 1b,
@@ -276,7 +291,7 @@ type consentData struct {
 // vault's client secret, because for those clients approving here is the only
 // authorization gate — see handleAuthorizePost. errMsg is set when a previous
 // attempt was rejected; status is the HTTP status to answer with.
-func (p *Provider) renderConsent(w http.ResponseWriter, status int, params authorizeParams, errMsg string) {
+func (p *Provider) renderConsent(w http.ResponseWriter, status int, params authorizeParams, errMsg, agentErr string) {
 	host := p.issuer
 	if u, err := url.Parse(p.issuer); err == nil && u.Host != "" {
 		host = u.Host
@@ -299,6 +314,12 @@ func (p *Provider) renderConsent(w http.ResponseWriter, status int, params autho
 	if u, err := url.Parse(params.redirectURI); err == nil && u.Host != "" {
 		redirectHost = u.Scheme + "://" + u.Host
 		redirectLocal = isLoopback(u.Hostname())
+	}
+	// The name field starts with what the owner typed before (a failed
+	// attempt), else with the slug of the client's own name.
+	agentName := params.agent
+	if agentName == "" && reg != nil && reg.public {
+		agentName, _ = consentAgent(reg, "")
 	}
 	tools := consentToolsFor(p.cfg.Curator, p.cfg.ShareTools)
 	h := w.Header()
@@ -328,5 +349,7 @@ func (p *Provider) renderConsent(w http.ResponseWriter, status int, params autho
 		ToolCount:           len(tools),
 		NeedsSecret:         reg != nil && reg.public,
 		Error:               errMsg,
+		Agent:               agentName,
+		AgentError:          agentErr,
 	})
 }
