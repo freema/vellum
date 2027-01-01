@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- In the dark theme the labels that say who a task is for (`for @codex`,
+  `@codex working`, `@codex stalled`) were light pills, the brightest thing
+  in the list. They now use the dark chip colours.
+
 ## [1.16.0] — 2027-01-01
 
 ### Added

@@ -2133,6 +2133,12 @@
 .ws-who--waiting { color: var(--status-backlog-text); background: var(--status-backlog-soft); }
 .ws-who--working { color: var(--status-inprogress-text); background: var(--status-inprogress-soft); }
 .ws-who--stale { color: var(--danger); background: var(--danger-soft); }
+/* The soft status fills are light in both themes; on the dark list they
+   would be the brightest thing in the row. */
+[data-theme='dark'] .ws-who { background: var(--bg-segmented); }
+[data-theme='dark'] .ws-who--waiting { color: var(--ink-muted); }
+[data-theme='dark'] .ws-who--working { color: var(--accent); }
+[data-theme='dark'] .ws-who--stale { color: #E08A78; }
 .ws-who__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--status-inprogress); animation: vpulse 2s ease-out infinite; }
 
 /* agents in the connections drawer */
