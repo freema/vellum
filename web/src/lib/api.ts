@@ -76,14 +76,45 @@ export interface AgentTask {
   from?: string
 }
 
+/** One place an agent is connected from. */
+export interface AgentPlace {
+  where?: string
+  client: string
+  status: 'active' | 'idle'
+  lastAgo: string
+}
+
 /** One agent with the tasks it holds and the ones waiting for it. */
 export interface AgentInfo {
   name: string
   /** active or idle when connected, offline when known only from task notes. */
   status: 'active' | 'idle' | 'offline'
   lastAgo?: string
+  /** What the agent said about itself with whoami. */
+  icon?: string
+  about?: string
+  /** Its connections, with where each says it runs. */
+  places: AgentPlace[]
   working: AgentTask[]
   waiting: AgentTask[]
+}
+
+/** One handoff or progress line of a task note. */
+export interface AgentMessage {
+  /** RFC 3339, to the minute. */
+  at: string
+  agent: string
+  /** Set on a handoff: the agent the task went to. */
+  to?: string
+  message: string
+  path: string
+  title: string
+  status: string
+}
+
+export interface AgentMessagesData {
+  messages: AgentMessage[]
+  total: number
 }
 
 export interface AgentsData {
@@ -514,6 +545,11 @@ export class ApiClient {
 
   async connections(): Promise<ConnectionsData> {
     return (await this.request('GET', '/api/connections')) as ConnectionsData
+  }
+
+  /** What agents handed to each other and reported, oldest first. */
+  async agentMessages(limit = 200): Promise<AgentMessagesData> {
+    return (await this.request('GET', `/api/agents/messages?limit=${limit}`)) as AgentMessagesData
   }
 
   /** Who is working on what: agents with the tasks they hold and await. */

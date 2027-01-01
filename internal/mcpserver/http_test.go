@@ -18,6 +18,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/freema/vellum/internal/activity"
+	"github.com/freema/vellum/internal/agent"
 	"github.com/freema/vellum/internal/auth"
 	"github.com/freema/vellum/internal/httpapi"
 	"github.com/freema/vellum/internal/mcpserver"
@@ -49,6 +51,11 @@ func newHTTPServer(t *testing.T) *httptest.Server {
 	if err := ix.Build(); err != nil {
 		t.Fatal(err)
 	}
+	rec := activity.New()
+	profiles, err := agent.OpenProfiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	deps := mcpserver.Deps{
 		Vault:     v,
 		Index:     ix,
@@ -57,6 +64,14 @@ func newHTTPServer(t *testing.T) *httptest.Server {
 		Version:   "http-test",
 		Curator:   true,
 		Handoff:   true,
+		Profiles:  profiles,
+		SetWhere:  rec.SetWhere,
+		Connected: func() (names []string) {
+			for _, a := range rec.Agents() {
+				names = append(names, a.Name)
+			}
+			return names
+		},
 	}
 	provider, err := auth.NewProvider(auth.Config{
 		Enabled:      true,
@@ -72,6 +87,8 @@ func newHTTPServer(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(httpapi.NewRouter("http-test", httpapi.Options{
 		MCPHandler: mcpserver.Handler(mcpserver.New(deps)),
 		Auth:       provider,
+		Activity:   rec,
+		API:        &httpapi.API{Vault: v, Index: ix, Searcher: vault.NewScanSearcher(v, ix), Structure: vault.DefaultStructure(), Activity: rec, Profiles: profiles},
 	}))
 	t.Cleanup(srv.Close)
 	return srv

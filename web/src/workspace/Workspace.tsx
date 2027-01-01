@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ApiClient,
@@ -14,6 +14,7 @@ import {
   type TagCount,
   type Connection,
   type AgentInfo,
+  type AgentMessage,
   type AgentsData,
   type ConnectionsData,
   type ActivityData,
@@ -370,6 +371,8 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
   const [connOpen, setConnOpen] = useState(false)
   const [connData, setConnData] = useState<ConnectionsData | null>(null)
   const [agentsData, setAgentsData] = useState<AgentsData | null>(null)
+  const [roomOpen, setRoomOpen] = useState(false)
+  const [roomMessages, setRoomMessages] = useState<AgentMessage[] | null>(null)
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifs, setNotifs] = useState<Notification[]>([])
   const [unread, setUnread] = useState(0)
@@ -556,6 +559,21 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
     api.connections().then(setConnData).catch(() => {})
     api.agents().then(setAgentsData).catch(() => {})
   }, [api])
+  // The agents room: re-read every 5 s while it is open.
+  useEffect(() => {
+    if (!roomOpen) return
+    const load = () => {
+      if (document.hidden) return
+      api
+        .agentMessages()
+        .then((d) => setRoomMessages(d.messages))
+        .catch(() => {})
+      loadLive()
+    }
+    load()
+    const id = window.setInterval(load, 5_000)
+    return () => window.clearInterval(id)
+  }, [roomOpen, api, loadLive])
   const openConnections = useCallback(() => {
     setConnOpen(true)
     loadLive()
@@ -1129,6 +1147,8 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
         onOpenHelp={() => setHelpOpen(true)}
         connActiveCount={connData?.activeCount ?? 0}
         onOpenConnections={openConnections}
+        onOpenAgents={() => setRoomOpen(true)}
+        agentsWaiting={(agentsData?.agents ?? []).reduce((n, a) => n + a.waiting.length + a.working.length, 0)}
         starCount={starCount}
         unreadCount={unread}
         onOpenNotifications={openNotifications}
@@ -1304,6 +1324,17 @@ export default function Workspace({ api, version }: { api: ApiClient; version: s
           }}
         />
       )}
+      {roomOpen && (
+        <AgentsRoom
+          agents={agentsData?.agents ?? []}
+          messages={roomMessages}
+          onClose={() => setRoomOpen(false)}
+          onOpenNote={(path) => {
+            setRoomOpen(false)
+            openNote(path)
+          }}
+        />
+      )}
       {sharesOpen && (
         <SharesDrawer
           shares={shares}
@@ -1424,6 +1455,8 @@ function TopBar({
   onOpenHelp,
   connActiveCount,
   onOpenConnections,
+  onOpenAgents,
+  agentsWaiting,
   starCount,
   unreadCount,
   onOpenNotifications,
@@ -1446,6 +1479,9 @@ function TopBar({
   onOpenHelp: () => void
   connActiveCount: number
   onOpenConnections: () => void
+  onOpenAgents: () => void
+  /** Tasks agents hold or have waiting, for the badge. */
+  agentsWaiting: number
   starCount: number | null
   unreadCount: number
   onOpenNotifications: () => void
@@ -1519,6 +1555,15 @@ function TopBar({
           <span className="ws-topbar__label">Connections</span>
           <span className="ws-conn-pill__count">{connActiveCount}</span>
           <span className="ws-conn-pill__label">connected</span>
+        </button>
+        <button
+          className="ws-icon-btn ws-activity-btn"
+          onClick={onOpenAgents}
+          title="Agents: who is connected and what they hand to each other"
+        >
+          <Icon name="chat" size={16} />
+          <span className="ws-topbar__label">Agents</span>
+          {agentsWaiting > 0 && <span className="ws-agents-btn__badge">{agentsWaiting}</span>}
         </button>
         <a
           id="tourStar"
@@ -4055,6 +4100,176 @@ function ConnectionsDrawer({
               <div className="ws-drawer__empty-glyph">∅</div>
               <div className="ws-drawer__empty-title">No active sessions</div>
               <div className="ws-drawer__empty-sub">Nothing is connected to the vault right now.</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- agents room
+
+/** A stable hue per agent name, so each agent keeps its colour. */
+function agentHue(name: string): number {
+  let h = 0
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360
+  return h
+}
+
+function AgentAvatar({ name, icon, status }: { name: string; icon?: string; status?: AgentInfo['status'] }) {
+  return (
+    <span
+      className={`ws-room-avatar${icon ? ' ws-room-avatar--icon' : ''}`}
+      style={{ '--agent-hue': agentHue(name) } as CSSProperties}
+      title={`@${name}`}
+    >
+      {icon || name.slice(0, 2)}
+      {status && <span className={`ws-room-avatar__dot ws-room-avatar__dot--${status}`} />}
+    </span>
+  )
+}
+
+const ROOM_SEEN_KEY = 'vellum_agents_seen'
+
+/**
+ * The agents room: who is connected, and what agents handed to each other
+ * and reported, as one conversation across all tasks. The lines come from
+ * the task notes' Progress sections, so the room shows nothing a note does
+ * not hold.
+ */
+function AgentsRoom({
+  agents,
+  messages,
+  onClose,
+  onOpenNote,
+}: {
+  agents: AgentInfo[]
+  messages: AgentMessage[] | null
+  onClose: () => void
+  onOpenNote: (path: string) => void
+}) {
+  // What was already seen when the room opened: newer lines get the divider.
+  const [seenUntil] = useState(() => {
+    try {
+      return localStorage.getItem(ROOM_SEEN_KEY) ?? ''
+    } catch {
+      return ''
+    }
+  })
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const count = messages?.length ?? 0
+  const lastAt = count > 0 ? messages![count - 1].at : ''
+  useEffect(() => {
+    // Keep the newest line in view, like a chat does.
+    const el = bodyRef.current
+    if (el) el.scrollTop = el.scrollHeight
+    if (!lastAt) return
+    try {
+      localStorage.setItem(ROOM_SEEN_KEY, lastAt)
+    } catch {
+      /* private mode: the divider just shows again */
+    }
+  }, [count, lastAt])
+  const byName = new Map(agents.map((a) => [a.name, a]))
+  const firstNew = seenUntil && messages ? messages.findIndex((m) => m.at > seenUntil) : -1
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+  const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  return (
+    <div className="ws-drawer-scrim" onClick={onClose}>
+      <BackCloses onClose={onClose} />
+      <div className="ws-drawer ws-drawer--room" onClick={(e) => e.stopPropagation()}>
+        <div className="ws-drawer__head">
+          <div className="ws-drawer__head-row">
+            <div>
+              <div className="ws-drawer__title">Agents</div>
+              <div className="ws-drawer__sub">What agents hand to each other, from the task notes.</div>
+            </div>
+            <button className="ws-drawer__esc" aria-label="Close" onClick={onClose}>
+              <EscMark />
+            </button>
+          </div>
+          {agents.length > 0 && (
+            <div className="ws-room-roster">
+              {agents.map((a) => (
+                <div key={a.name} className="ws-room-agent">
+                  <AgentAvatar name={a.name} icon={a.icon} status={a.status} />
+                  <div className="ws-room-agent__col">
+                    <div className="ws-room-agent__top">
+                      <span className="ws-room-agent__name">@{a.name}</span>
+                      <span className="ws-room-agent__state">
+                        {AGENT_STATUS[a.status]}
+                        {a.lastAgo && a.status !== 'active' ? `, ${a.lastAgo} ago` : ''}
+                      </span>
+                      {a.working.length > 0 && <span className="ws-room-agent__n">{a.working.length} working</span>}
+                      {a.waiting.length > 0 && <span className="ws-room-agent__n">{a.waiting.length} waiting</span>}
+                    </div>
+                    {a.about && <div className="ws-room-agent__about">{a.about}</div>}
+                    {a.places.length > 0 && (
+                      <div className="ws-room-agent__places">
+                        {a.places.map((p, i) => (
+                          <span key={i} className="ws-room-agent__place" title={`${p.client}, last call ${p.lastAgo} ago`}>
+                            <span className={`ws-room-agent__place-dot ws-room-agent__place-dot--${p.status}`} />
+                            {p.where || p.client}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="ws-room vscroll" ref={bodyRef}>
+          {messages?.map((m, i) => {
+            const prev = i > 0 ? messages[i - 1] : null
+            const mine = m.agent === 'owner'
+            const newDay = !prev || day(prev.at) !== day(m.at)
+            // The task is named where the talk turns to it, not on every line.
+            const newTask = !prev || prev.path !== m.path || newDay || !!m.to
+            const sameVoice = !!prev && !newDay && !newTask && prev.agent === m.agent && i !== firstNew
+            return (
+              <Fragment key={`${m.path}#${i}`}>
+                {newDay && <div className="ws-room__day">{day(m.at)}</div>}
+                {i === firstNew && (
+                  <div className="ws-room__new">
+                    <span>New messages</span>
+                  </div>
+                )}
+                <div className={`ws-room-msg${mine ? ' ws-room-msg--mine' : ''}${sameVoice ? ' ws-room-msg--cont' : ''}`}>
+                  {!mine && (sameVoice ? <span className="ws-room-avatar ws-room-avatar--gap" /> : <AgentAvatar name={m.agent} icon={byName.get(m.agent)?.icon} status={byName.get(m.agent)?.status} />)}
+                  <div className="ws-room-msg__col">
+                    {!sameVoice && (
+                      <div className="ws-room-msg__meta">
+                        <span className="ws-room-msg__who">@{m.agent}</span>
+                        {m.to && <span className="ws-room-msg__to">→ @{m.to}</span>}
+                        <span className="ws-room-msg__time">{time(m.at)}</span>
+                      </div>
+                    )}
+                    {newTask && (
+                      <button className="ws-room-task" onClick={() => onOpenNote(m.path)} title={m.path}>
+                        <span
+                          className="ws-note-row__dot"
+                          style={{ background: STATUS[m.status]?.dot ?? 'var(--status-backlog)' }}
+                        />
+                        <span className="ws-room-task__title">{m.title}</span>
+                      </button>
+                    )}
+                    <div className="ws-room-msg__bubble">{m.message}</div>
+                  </div>
+                </div>
+              </Fragment>
+            )
+          })}
+          {messages !== null && count === 0 && (
+            <div className="ws-drawer__empty">
+              <div className="ws-drawer__empty-glyph">∅</div>
+              <div className="ws-drawer__empty-title">Nothing handed over yet</div>
+              <div className="ws-drawer__empty-sub">
+                When an agent calls handoff_task or claim_task, what it says shows here.
+              </div>
             </div>
           )}
         </div>

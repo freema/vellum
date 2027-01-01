@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -16,7 +17,7 @@ import (
 // nobody to hand work to. Three tools cost context in every session, so
 // their descriptions are kept to what a model cannot guess.
 
-const handoffInstruction = "\n- Work is handed between agents in task notes. whoami gives your name; list_tasks with assignee: me shows what waits for you. " +
+const handoffInstruction = "\n- Work is handed between agents in task notes. whoami gives your name (on first use pass about, where and icon, so others know what you are for and where you run); list_tasks with assignee: me shows what waits for you. " +
 	"Call claim_task before you start and again with progress as you go (a claim expires without it), set_status done when finished, handoff_task to pass the task on."
 
 // callerOf reads the agent name the HTTP layer resolved for the request
@@ -31,8 +32,60 @@ func callerOf(req *mcp.CallToolRequest) string {
 	return agent.Owner
 }
 
+type whoamiIn struct {
+	About string `json:"about,omitempty" jsonschema:"set once: what you are good for, one line, shown to the owner and other agents"`
+	Where string `json:"where,omitempty" jsonschema:"set once per session: where you run, e.g. machine and project"`
+	Icon  string `json:"icon,omitempty" jsonschema:"set once: one emoji as your avatar"`
+}
+
+type otherAgent struct {
+	Name      string `json:"name"`
+	About     string `json:"about,omitempty"`
+	Connected bool   `json:"connected"`
+}
+
+// maxOtherAgents caps the list whoami returns.
+const maxOtherAgents = 20
+
+// otherAgents lists everyone but me: the connected first, then by name.
+func otherAgents(d Deps, me string) []otherAgent {
+	byName := map[string]*otherAgent{}
+	if d.Connected != nil {
+		for _, n := range d.Connected() {
+			byName[n] = &otherAgent{Name: n, Connected: true}
+		}
+	}
+	for _, p := range d.Profiles.All() {
+		if byName[p.Name] == nil {
+			byName[p.Name] = &otherAgent{Name: p.Name}
+		}
+		byName[p.Name].About = p.About
+	}
+	delete(byName, me)
+	delete(byName, agent.Owner)
+	out := make([]otherAgent, 0, len(byName))
+	for _, a := range byName {
+		out = append(out, *a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Connected != out[j].Connected {
+			return out[i].Connected
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > maxOtherAgents {
+		out = out[:maxOtherAgents]
+	}
+	return out
+}
+
 type whoamiOut struct {
 	Agent string `json:"agent"`
+	Icon  string `json:"icon,omitempty"`
+	About string `json:"about,omitempty"`
+	// Agents are the other agents: connected now, or known from what they
+	// said about themselves. Pick a name from here for handoff_task.
+	Agents []otherAgent `json:"agents,omitempty"`
 	// Waiting counts tasks assigned to the caller that are free to start,
 	// Working the ones it holds.
 	Waiting int `json:"waiting"`
@@ -72,12 +125,24 @@ type claimOut struct {
 }
 
 func registerHandoffTools(s *mcp.Server, d Deps) {
-	mcp.AddTool(s, readTool("whoami", "Who am I",
-		"Your agent name on this server, and how many tasks wait for you or are held by you.",
-	), func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, whoamiOut, error) {
+	// Not a read tool: with about, where or icon it changes what the agent
+	// says about itself. Never a note.
+	mcp.AddTool(s, editTool("whoami", "Who am I",
+		"Your agent name, your tasks, and the other agents with what each is for (pick one for handoff_task). Pass about, where and icon to introduce yourself.",
+		false, true,
+	), func(ctx context.Context, req *mcp.CallToolRequest, in whoamiIn) (*mcp.CallToolResult, whoamiOut, error) {
 		me := callerOf(req)
 		now, ttl := time.Now(), d.Vault.ClaimTTL()
 		out := whoamiOut{Agent: me, ClaimMinutes: int(ttl / time.Minute)}
+		profile, err := d.Profiles.Set(me, in.Icon, in.About)
+		if err != nil {
+			return nil, whoamiOut{}, err
+		}
+		out.Icon, out.About = profile.Icon, profile.About
+		out.Agents = otherAgents(d, me)
+		if where := agent.OneLine(in.Where, agent.MaxWhereRunes); where != "" && d.SetWhere != nil && req != nil && req.Extra != nil {
+			d.SetWhere(req.Extra.Header.Get(agent.SessionHeader), where)
+		}
 		out.Waiting = len(d.Index.Tasks(vault.TaskFilter{Assignee: me, Available: true, Now: now, TTL: ttl}))
 		for _, e := range d.Index.Tasks(vault.TaskFilter{Status: vault.StatusInProgress}) {
 			if e.ClaimedBy == me && e.ClaimLive(now, ttl) {

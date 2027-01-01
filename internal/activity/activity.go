@@ -39,7 +39,10 @@ type Session struct {
 	Calls     int       `json:"calls"`
 	// Agent is the name the connection acts under (whoami), "" when the
 	// HTTP layer did not resolve one.
-	Agent    string `json:"agent,omitempty"`
+	Agent string `json:"agent,omitempty"`
+	// Where is what the agent said about where it runs (whoami), such as a
+	// machine and a project.
+	Where    string `json:"where,omitempty"`
 	revoked  bool
 	clientID string // OAuth client behind the token; empty without auth
 }
@@ -127,6 +130,18 @@ func (r *Recorder) SetAgent(key, agent string) {
 	defer r.mu.Unlock()
 	if s := r.sessions[key]; s != nil {
 		s.Agent = agent
+	}
+}
+
+// SetWhere notes where the agent behind a session says it runs.
+func (r *Recorder) SetWhere(key, where string) {
+	if key == "" || where == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s := r.sessions[key]; s != nil {
+		s.Where = where
 	}
 }
 

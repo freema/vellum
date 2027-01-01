@@ -57,3 +57,7 @@ func Slug(s string) string {
 	}
 	return name
 }
+
+// SessionHeader carries the non-secret handle of the caller's connection
+// from the HTTP layer to the MCP tools, like Header carries its name.
+const SessionHeader = "X-Vellum-Session"

@@ -19,6 +19,7 @@ import (
 
 	vellum "github.com/freema/vellum"
 	"github.com/freema/vellum/internal/activity"
+	"github.com/freema/vellum/internal/agent"
 	"github.com/freema/vellum/internal/auth"
 	"github.com/freema/vellum/internal/config"
 	"github.com/freema/vellum/internal/httpapi"
@@ -161,6 +162,16 @@ func main() {
 	// Created before the MCP server: handoff_task asks it who is connected.
 	recorder := activity.New()
 
+	// What agents say about themselves (whoami). Without it they still work,
+	// they just have no icon or description.
+	var profiles *agent.Profiles
+	if !opts.stdio {
+		if profiles, err = agent.OpenProfiles(cfg.VaultPath); err != nil {
+			logger.Error("agent profiles disabled: cannot open the store", "error", err)
+			profiles = nil
+		}
+	}
+
 	mcpSrv := mcpserver.New(mcpserver.Deps{
 		Vault:    v,
 		Index:    index,
@@ -177,7 +188,16 @@ func main() {
 		ShareTools: cfg.ShareTools(),
 		// Handing work between agents needs to know who is calling, which
 		// only the HTTP server does.
-		Handoff: !opts.stdio,
+		Handoff:  !opts.stdio,
+		Profiles: profiles,
+		SetWhere: recorder.SetWhere,
+		Connected: func() []string {
+			var names []string
+			for _, a := range recorder.Agents() {
+				names = append(names, a.Name)
+			}
+			return names
+		},
 		AgentSeen: func(name string) bool {
 			for _, a := range recorder.Agents() {
 				if a.Name == name {
@@ -243,6 +263,7 @@ func main() {
 		Searcher:  searcher,
 		Structure: structure,
 		Activity:  recorder,
+		Profiles:  profiles,
 		Endpoint:  strings.TrimRight(cfg.IssuerURL, "/") + "/mcp",
 		Curator:   cfg.Curator,
 		Shares:    shares,

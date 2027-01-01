@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/freema/vellum/internal/activity"
@@ -23,6 +25,7 @@ import (
 func withAgent(names TokenNamer, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(agent.Header, resolveAgent(r, names))
+		r.Header.Set(agent.SessionHeader, sessionKey(r))
 		next.ServeHTTP(w, r)
 	})
 }
@@ -185,22 +188,35 @@ func (a *API) handleHandoff(w http.ResponseWriter, r *http.Request) {
 // name that is connected or appears on an open task, with the tasks waiting
 // for it and the ones it holds.
 func (a *API) handleAgents(w http.ResponseWriter, r *http.Request) {
+	type agentPlace struct {
+		Where   string `json:"where,omitempty"`
+		Client  string `json:"client"`
+		Status  string `json:"status"`
+		LastAgo string `json:"lastAgo"`
+	}
 	type agentView struct {
 		Name string `json:"name"`
 		// Status is active or idle for a connected agent, offline for a
 		// name known only from task notes.
-		Status   string    `json:"status"`
-		LastAgo  string    `json:"lastAgo,omitempty"`
-		Working  []apiTask `json:"working"` // held with a live claim
-		Waiting  []apiTask `json:"waiting"` // assigned and free to start
-		IsCaller bool      `json:"isCaller,omitempty"`
+		Status  string `json:"status"`
+		LastAgo string `json:"lastAgo,omitempty"`
+		// Icon and About are what the agent said about itself (whoami);
+		// Places its connections, with where each says it runs.
+		Icon     string       `json:"icon,omitempty"`
+		About    string       `json:"about,omitempty"`
+		Places   []agentPlace `json:"places"`
+		Working  []apiTask    `json:"working"` // held with a live claim
+		Waiting  []apiTask    `json:"waiting"` // assigned and free to start
+		IsCaller bool         `json:"isCaller,omitempty"`
 	}
 	now := time.Now()
 	views := map[string]*agentView{}
 	get := func(name string) *agentView {
 		v := views[name]
 		if v == nil {
-			v = &agentView{Name: name, Status: "offline", Working: []apiTask{}, Waiting: []apiTask{}}
+			v = &agentView{Name: name, Status: "offline", Working: []apiTask{}, Waiting: []apiTask{}, Places: []agentPlace{}}
+			pr := a.Profiles.Get(name)
+			v.Icon, v.About = pr.Icon, pr.About
 			views[name] = v
 		}
 		return v
@@ -213,6 +229,26 @@ func (a *API) handleAgents(w http.ResponseWriter, r *http.Request) {
 				v.Status = "active"
 			}
 			v.LastAgo = reltime(now.Sub(s.LastSeen))
+		}
+		// One place per where (or per client, when it did not say): an
+		// agent that reconnects gets a new session for the same place.
+		for _, s := range a.Activity.Sessions() {
+			v := views[s.Agent]
+			if v == nil || len(v.Places) >= 8 {
+				continue
+			}
+			dup := false
+			for _, p := range v.Places {
+				if p.Where == s.Where && p.Client == s.Name {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				v.Places = append(v.Places, agentPlace{
+					Where: s.Where, Client: s.Name, Status: s.Status, LastAgo: reltime(now.Sub(s.LastSeen)),
+				})
+			}
 		}
 	}
 	ttl := a.Vault.ClaimTTL()
@@ -247,4 +283,93 @@ func (a *API) handleAgents(w http.ResponseWriter, r *http.Request) {
 		"agents":          out,
 		"claimTtlSeconds": int(ttl / time.Second),
 	})
+}
+
+// progressCache keeps the parsed Progress lines of task notes, keyed by
+// path and valid while the note's size and modification time stay the same.
+type progressCache struct {
+	mu    sync.Mutex
+	notes map[string]cachedProgress
+}
+
+type cachedProgress struct {
+	modTime, size int64
+	entries       []vault.ProgressEntry
+}
+
+// maxMessageNotes bounds how many task notes one request reads, newest
+// first: the feed shows recent traffic, not the vault's whole history.
+const maxMessageNotes = 300
+
+// handleAgentMessages returns what agents said to each other: the handoff
+// and progress lines of all task notes as one timeline, oldest first, the
+// last `limit` of them (default 100, at most 500). It is read from the
+// notes on each call, so it survives restarts and needs no store.
+func (a *API) handleAgentMessages(w http.ResponseWriter, r *http.Request) {
+	type message struct {
+		At      time.Time `json:"at"`
+		Agent   string    `json:"agent"`
+		To      string    `json:"to,omitempty"`
+		Message string    `json:"message"`
+		Path    string    `json:"path"`
+		Title   string    `json:"title"`
+		Status  string    `json:"status"`
+		seq     int
+	}
+	limit := 100
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, 500)
+	}
+	tasks := a.Index.Tasks(vault.TaskFilter{})
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].ModTime > tasks[j].ModTime })
+	if len(tasks) > maxMessageNotes {
+		tasks = tasks[:maxMessageNotes]
+	}
+
+	a.progress.mu.Lock()
+	if a.progress.notes == nil {
+		a.progress.notes = map[string]cachedProgress{}
+	}
+	seen := make(map[string]bool, len(tasks))
+	out := []message{}
+	for _, e := range tasks {
+		seen[e.Path] = true
+		c, ok := a.progress.notes[e.Path]
+		if !ok || c.modTime != e.ModTime || c.size != e.Size {
+			c = cachedProgress{modTime: e.ModTime, size: e.Size}
+			if raw, err := a.Vault.ReadRaw(e.Path); err == nil {
+				c.entries = vault.ParseProgress(raw)
+			}
+			a.progress.notes[e.Path] = c
+		}
+		for i, p := range c.entries {
+			out = append(out, message{
+				At: p.At, Agent: p.Agent, To: p.To, Message: p.Message,
+				Path: e.Path, Title: e.Title, Status: e.Status, seq: i,
+			})
+		}
+	}
+	for p := range a.progress.notes {
+		if !seen[p] {
+			delete(a.progress.notes, p)
+		}
+	}
+	a.progress.mu.Unlock()
+
+	// Lines carry the time to the minute: within one, keep a note's own
+	// order and keep notes together.
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].At.Equal(out[j].At) {
+			return out[i].At.Before(out[j].At)
+		}
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].seq < out[j].seq
+	})
+	total := len(out)
+	if total > limit {
+		out = out[total-limit:]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": out, "total": total})
 }

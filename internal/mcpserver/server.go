@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/freema/vellum/internal/agent"
 	"github.com/freema/vellum/internal/share"
 	"github.com/freema/vellum/internal/vault"
 )
@@ -39,6 +40,13 @@ type Deps struct {
 	// AgentSeen, when set, reports whether an agent of that name is
 	// connected, for the hint handoff_task gives about an absent one.
 	AgentSeen func(name string) bool
+	// Profiles stores what an agent says about itself with whoami, and
+	// SetWhere notes where a connection says it runs. Both optional.
+	Profiles *agent.Profiles
+	SetWhere func(session, where string)
+	// Connected, when set, lists the agent names connected right now, for
+	// the list of other agents whoami returns.
+	Connected func() []string
 }
 
 // New builds the MCP server with all vellum tools registered.

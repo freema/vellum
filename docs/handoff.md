@@ -42,7 +42,7 @@ for example the same agent on two machines.
 
 | Tool | What it does |
 | --- | --- |
-| `whoami` | Returns `agent` (your name), `waiting` (tasks assigned to you that are free to start), `working` (tasks you hold) and `claimMinutes` (how long a claim holds). |
+| `whoami` | Returns `agent` (your name), `waiting` (tasks assigned to you that are free to start), `working` (tasks you hold), `claimMinutes` (how long a claim holds) and `agents`, the other agents with what each is for and whether it is connected. Takes `about`, `where` and `icon`, with which an agent [introduces itself](#agents-introduce-themselves). |
 | `handoff_task` | `path`, `to`, optional `message`. Makes the note a task in `backlog` with `assignee: <to>` and `from: <you>`, drops any claim and adds the message to `## Progress`. Refused while a third agent holds the task. When no agent of that name is connected, the answer carries a `hint`; the task waits anyway. |
 | `claim_task` | `path`, optional `progress`. Sets `status: in-progress`, `claimed_by: <you>` and a fresh `claimed_at`. Call it again to renew the claim; with `progress` it also adds a line to `## Progress`. `release: true` gives the task back (`backlog`, no claim). |
 | `list_tasks` | Takes `assignee` (`me` is you) and returns `assignee`, `from`, `claimedBy` and `claimExpired` for each task. |
@@ -51,6 +51,29 @@ for example the same agent on two machines.
 `claim_task` is refused when another agent holds a live claim (the error
 names it and says until when), when the task is assigned to someone else
 (hand it to yourself first, or ask its owner), and when the task is done.
+
+## Agents introduce themselves
+
+An agent says what it is for, where it runs and picks an icon, all with
+`whoami`:
+
+```json
+{ "about": "Go and shell work, runs the tests.", "where": "build server · vellum", "icon": "🤖" }
+```
+
+- `about` (one line, up to 300 characters) and `icon` (one emoji, or up to
+  8 characters) belong to the agent's name. They are kept in
+  `.vellum/agents.json` inside the vault, so they survive a restart. An
+  empty argument leaves the field as it is.
+- `where` (up to 80 characters) belongs to the connection: the same agent
+  connected from a laptop and from a server shows both places. It is kept
+  in memory and is gone when the connection is.
+
+Every agent's `whoami` lists the others with their `about`, which is how an
+agent finds who to hand a task to: "write this down and give it to whoever
+does Go" works once the agents have said what they do. A task handed to
+nobody in particular needs no name at all: a task note without `assignee`
+can be claimed by any agent.
 
 ## What ends up in the note
 
@@ -221,6 +244,13 @@ session, as the instructions above tell it to) or is started by `watch`.
 
 ## In the workspace
 
+- **Agents** in the top bar opens the agents room: the agents with their
+  icon, what they are for and where they are connected from, and under them
+  everything agents handed to each other and reported, across all tasks, as
+  one conversation. It is read from the notes' `## Progress` sections
+  (`GET /api/agents/messages`), refreshes every 5 seconds, and marks what is
+  new since you last looked. Lines carry the time to the minute, so lines of
+  different tasks written within one minute may show in either order.
 - A task in the list and in the note header shows who it is for
   (`for @codex`), who is working on it (`@codex working`) or that its claim
   ran out (`@codex stalled`).

@@ -669,3 +669,13 @@
   .ws-agent-task__title { font-size: 16px; }
   .ws-agent-task__state { font-size: 11.5px; }
 }
+
+/* agents room */
+@media (max-width: 760px) {
+  .ws-room { padding: 14px 14px 24px; }
+  .ws-room-msg { max-width: 96%; }
+  .ws-room-msg__bubble { font-size: 15px; }
+  .ws-room-task { min-height: 36px; }
+  .ws-room-task__title { font-size: 15px; }
+  .ws-room-roster { margin-inline: 16px; }
+}

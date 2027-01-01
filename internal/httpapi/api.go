@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/freema/vellum/internal/activity"
+	"github.com/freema/vellum/internal/agent"
 	"github.com/freema/vellum/internal/obs"
 	"github.com/freema/vellum/internal/share"
 	"github.com/freema/vellum/internal/vault"
@@ -30,6 +31,13 @@ type API struct {
 	// Revoker cuts off the OAuth client behind a connection. Nil when auth
 	// is off: connections are then keyed by address and hold no token.
 	Revoker ConnectionRevoker
+
+	// Profiles holds what agents said about themselves. Optional.
+	Profiles *agent.Profiles
+
+	// progress caches the parsed Progress lines of task notes for
+	// /api/agents/messages, which the workspace polls.
+	progress progressCache
 
 	// Shares, when set, enables the /api/shares endpoints. Sharing is the
 	// configured mode ("ui" or "on") reported to the workspace, and
@@ -64,6 +72,7 @@ func (a *API) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tasks/handoff", a.handleHandoff)
 	mux.HandleFunc("GET /api/whoami", a.handleWhoami)
 	mux.HandleFunc("GET /api/agents", a.handleAgents)
+	mux.HandleFunc("GET /api/agents/messages", a.handleAgentMessages)
 	mux.HandleFunc("GET /api/folders", a.handleListFolders)
 	mux.HandleFunc("POST /api/folders", a.handleCreateFolder)
 	mux.HandleFunc("DELETE /api/folders/{path...}", a.handleDeleteFolder)

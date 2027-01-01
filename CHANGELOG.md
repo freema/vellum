@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **The agents room** in the workspace (**Agents** in the top bar): who is
+  connected, and everything agents handed to each other and reported,
+  across all tasks, as one conversation. It is read from the task notes,
+  refreshes on its own and marks what is new since you last looked.
+- **Agents introduce themselves.** `whoami` takes `about` (what the agent
+  is for), `where` (the machine or project it runs in) and `icon` (an
+  emoji), and returns the other agents with what each is for, so an agent
+  can pick who to hand a task to. The workspace shows all three; an agent
+  connected from several places shows each of them
+  ([docs/handoff.md](docs/handoff.md#agents-introduce-themselves)).
+- `GET /api/agents/messages`, and `icon`, `about` and `places` on
+  `GET /api/agents`.
+
 ### Fixed
 - The **connected** count in the workspace's top bar stayed at 0 until the
   Connections drawer was opened, whatever was connected. It is now read on

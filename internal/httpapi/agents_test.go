@@ -267,3 +267,74 @@ func TestAgentsAPI(t *testing.T) {
 		t.Errorf("activity lacks the agent name: %s", body)
 	}
 }
+
+func TestAgentMessagesTimeline(t *testing.T) {
+	srv, v, ix, _ := newAgentsServer(t)
+	at := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	write := func(path, body string) {
+		t.Helper()
+		if err := v.Write(path, body, vault.WriteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("projects/a/one.md", "# One\n")
+	write("projects/a/two.md", "# Two\n\n- **codex** not a vellum line\n")
+	step := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := v.Handoff("projects/a/one.md", vault.HandoffOptions{From: "claude", To: "codex", Message: "please fix", Now: at})
+	step(err)
+	_, err = v.Handoff("projects/a/two.md", vault.HandoffOptions{From: "owner", To: "claude", Message: "docs", Now: at.Add(time.Minute)})
+	step(err)
+	_, err = v.Claim("projects/a/one.md", "codex", vault.ClaimOptions{Progress: "found it", Now: at.Add(2 * time.Minute)})
+	step(err)
+	step(ix.Build())
+
+	get := func(q string) (out struct {
+		Messages []struct {
+			Agent, To, Message, Path, Title, Status string
+			At                                      time.Time
+		}
+		Total int
+	}) {
+		t.Helper()
+		res, err := http.Get(srv.URL + "/api/agents/messages" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	got := get("")
+	var lines []string
+	for _, m := range got.Messages {
+		lines = append(lines, m.Agent+">"+m.To+":"+m.Message+"@"+m.Title)
+	}
+	want := "claude>codex:please fix@One | owner>claude:docs@Two | codex>:claimed: found it@One"
+	if strings.Join(lines, " | ") != want {
+		t.Fatalf("timeline:\n got %s\nwant %s", strings.Join(lines, " | "), want)
+	}
+	if got.Messages[2].Status != "in-progress" || !got.Messages[0].At.Equal(at) {
+		t.Errorf("status %q at %v", got.Messages[3].Status, got.Messages[0].At)
+	}
+
+	// limit keeps the newest; the cache follows a changed note.
+	if last := get("?limit=1"); len(last.Messages) != 1 || last.Messages[0].Message != "claimed: found it" || last.Total != 3 {
+		t.Errorf("limit=1: %+v", last)
+	}
+	_, err = v.Claim("projects/a/one.md", "codex", vault.ClaimOptions{Progress: "done soon", Now: at.Add(3 * time.Minute)})
+	step(err)
+	step(ix.Build())
+	if again := get(""); again.Total != 4 || again.Messages[3].Message != "done soon" {
+		t.Errorf("after another line: %+v", again)
+	}
+}

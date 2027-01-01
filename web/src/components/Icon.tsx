@@ -33,6 +33,7 @@ export type IconName =
   | 'download'
   | 'eye'
   | 'more'
+  | 'chat'
 
 const paths: Record<IconName, ReactElement> = {
   search: (
@@ -151,6 +152,7 @@ const paths: Record<IconName, ReactElement> = {
       <path d="M13.73 21a2 2 0 0 1-3.46 0" />
     </>
   ),
+  chat: <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />,
   activity: <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />,
   sparkle: <path d="M12 2 13.9 10.1 22 12 13.9 13.9 12 22 10.1 13.9 2 12 10.1 10.1 Z" />,
   refresh: (

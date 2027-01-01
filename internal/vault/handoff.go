@@ -3,6 +3,7 @@ package vault
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -464,6 +465,41 @@ func (ix *Index) Tasks(f TaskFilter) []Entry {
 			}
 		}
 		out = append(out, e)
+	}
+	return out
+}
+
+// ProgressEntry is one line of a task's Progress section, as Handoff and
+// Claim write them.
+type ProgressEntry struct {
+	Agent   string    // who wrote it
+	To      string    // the agent the task was handed to; empty for a progress line
+	At      time.Time // to the minute, UTC
+	Message string
+}
+
+// progressLine matches what logLine writes.
+var progressLine = regexp.MustCompile(`^- \*\*([a-z0-9][a-z0-9_-]{0,31})(?: → ([a-z0-9][a-z0-9_-]{0,31}))?\*\* (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC: (.*)$`)
+
+// ParseProgress returns the handoff and progress lines of a note, in the
+// order they were written. Only lines in the exact form vellum writes are
+// taken, wherever in the note they stand: a section moved or renamed by hand
+// keeps its history.
+func ParseProgress(content string) []ProgressEntry {
+	var out []ProgressEntry
+	for _, line := range strings.Split(content, "\n") {
+		if !strings.HasPrefix(line, "- **") {
+			continue
+		}
+		m := progressLine.FindStringSubmatch(strings.TrimRight(line, "\r"))
+		if m == nil {
+			continue
+		}
+		at, err := time.ParseInLocation("2006-01-02 15:04", m[3], time.UTC)
+		if err != nil {
+			continue
+		}
+		out = append(out, ProgressEntry{Agent: m[1], To: m[2], At: at, Message: m[4]})
 	}
 	return out
 }

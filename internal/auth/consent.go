@@ -24,7 +24,7 @@ var consentTools = []consentTool{
 	{"list_tags", "read", "List all tags with counts"},
 	{"get_backlinks", "read", "Show connections between notes"},
 	{"list_tasks", "read", "List task notes and their states"},
-	{"whoami", "read", "Tell the agent its name and open tasks"},
+	{"whoami", "write", "Tell the agent its name and tasks; let it describe itself"},
 	{"write_note", "write", "Create and edit notes"},
 	{"patch_note", "write", "Replace a single note section"},
 	{"replace_in_note", "write", "Replace exact text in a note"},

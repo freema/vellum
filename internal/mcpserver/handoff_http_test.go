@@ -185,3 +185,64 @@ func TestAgentNameCannotBeSpoofedWithAuth(t *testing.T) {
 		t.Errorf("owner whoami = %v", who)
 	}
 }
+
+// An agent introduces itself with whoami; the others find it there, and the
+// workspace gets its icon, its line and where it runs.
+func TestAgentsIntroduceThemselves(t *testing.T) {
+	srv := newHTTPServer(t)
+	codexToken := agentToken(t, srv, "codex")
+	claude := connectHTTP(t, srv, agentToken(t, srv, "claude"))
+	codex := connectHTTP(t, srv, codexToken)
+
+	me := mustCall(t, codex, "whoami", map[string]any{
+		"about": "Go and shell work, runs tests.", "where": "build server · vellum", "icon": "🤖",
+	})
+	if me["icon"] != "🤖" || me["about"] != "Go and shell work, runs tests." {
+		t.Fatalf("codex whoami = %v", me)
+	}
+	// A later plain whoami keeps what was said.
+	if again := mustCall(t, codex, "whoami", nil); again["icon"] != "🤖" {
+		t.Errorf("profile not kept: %v", again)
+	}
+	if _, errText := toolCall(t, codex, "whoami", map[string]any{"icon": "not an icon at all"}); errText == "" {
+		t.Error("a sentence was accepted as an icon")
+	}
+
+	// Claude sees Codex among the other agents, and not itself.
+	who := mustCall(t, claude, "whoami", nil)
+	others, _ := who["agents"].([]any)
+	if len(others) != 1 {
+		t.Fatalf("claude sees %v", who["agents"])
+	}
+	if o := others[0].(map[string]any); o["name"] != "codex" || o["connected"] != true || o["about"] != "Go and shell work, runs tests." {
+		t.Errorf("other agent = %v", o)
+	}
+
+	// The workspace's view.
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/agents", nil)
+	req.Header.Set("Authorization", "Bearer "+codexToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Agents []struct {
+			Name, Icon, About string
+			Places            []struct{ Where, Client, Status string }
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range body.Agents {
+		if a.Name != "codex" {
+			continue
+		}
+		if a.Icon != "🤖" || len(a.Places) != 1 || a.Places[0].Where != "build server · vellum" {
+			t.Errorf("codex in /api/agents = %+v", a)
+		}
+		return
+	}
+	t.Errorf("codex missing from /api/agents: %+v", body.Agents)
+}

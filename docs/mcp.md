@@ -87,7 +87,7 @@ over stdio, where there is one local client.
 
 | Tool | Title | Hints | Summary |
 | --- | --- | --- | --- |
-| `whoami` | Who am I | read-only | The caller's agent name, how many tasks wait for it and how many it holds, and how many minutes a claim lasts |
+| `whoami` | Who am I | idempotent | The caller's agent name, how many tasks wait for it and how many it holds, how many minutes a claim lasts, and the other agents with what each is for; `about`, `where` and `icon` set what the caller says about itself |
 | `handoff_task` | Hand over task | additive | Give a task note to another agent: `assignee`, `from`, status `backlog`, the `message` into the note's Progress section; refused while a third agent holds the task |
 | `claim_task` | Claim task | additive | Status `in-progress`, claimed by the caller; again to renew, with `progress` to log a line; `release: true` gives it back; refused when another agent holds the task or it is assigned to someone else |
 
